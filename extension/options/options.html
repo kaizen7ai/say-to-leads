@@ -1,0 +1,91 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Say To Leads – Settings</title>
+    <link rel="icon" href="../icons/icon32.png" />
+    <link rel="stylesheet" href="../ui.css" />
+    <style>
+      body { max-width: 760px; margin: 0 auto; padding: 16px; }
+      h1 { font-size: 18px; margin: 4px 0 12px; }
+      h2 { font-size: 13px; margin: 0 0 8px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+      .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px 14px; }
+      .field.wide { grid-column: 1 / -1; }
+      .field label { display: block; font-weight: 600; margin-bottom: 3px; }
+      h2.with-btn { display: flex; justify-content: space-between; align-items: center; }
+      h2.with-btn button { text-transform: none; letter-spacing: normal; font-size: 12px; }
+      .reg-row { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
+      .reg-status { font-weight: 600; }
+      .reg-status.ready { color: var(--ok); }
+      .reg-status.pending, .reg-status.registered { color: var(--warn); }
+      .reg-status.rejected, .reg-status.err { color: var(--danger); }
+      #regDetail { margin-top: 6px; white-space: pre-line; }
+      .field .help { font-size: 11px; color: var(--muted); margin-top: 2px; }
+      .key-row { display: flex; gap: 8px; align-items: center; }
+      .key-row input { flex: 1; min-width: 0; }
+      .key-status { font-weight: 600; margin-top: 6px; padding: 6px 10px; border: 1px solid currentColor; border-radius: 6px; }
+      .key-status:empty { display: none; }
+      .key-status.good, .help.good { color: var(--ok); }
+      .key-status.warn { color: var(--warn); }
+      .key-status.bad, .help.bad { color: var(--danger); }
+      .key-status.muted { color: var(--muted); }
+      .field.check label { display: flex; gap: 6px; align-items: center; font-weight: 500; }
+      .field.check input { width: auto; }
+      .bar { position: sticky; bottom: 0; background: var(--bg); padding: 10px 0; display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--line); }
+      #msg { color: var(--muted); }
+      .list { display: flex; flex-direction: column; gap: 8px; margin-bottom: 8px; }
+      .list:empty { display: none; }
+      .list-item { display: flex; gap: 8px; align-items: flex-start; }
+      .list-num { min-width: 1.5em; padding-top: 6px; color: var(--muted); text-align: right; }
+      .sched-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+      .sched-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+      .sched-row input { width: auto; }
+      .sched-row .list-num { padding-top: 0; }
+      .sched-len { min-width: 9em; margin: 0; }
+      dialog { border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: inherit; max-width: 420px; }
+      dialog::backdrop { background: rgb(0 0 0 / 0.4); }
+    </style>
+  </head>
+  <body>
+    <h1>Say To Leads – Settings</h1>
+    <div id="hw" class="muted small"></div>
+    <div class="card hidden" id="access">
+      <h2>Site access</h2>
+      <div class="reg-row">
+        <button id="grantAccess" type="button" class="primary">Grant site access</button>
+        <span class="reg-status err">The extension can't reach websites yet (usual in Firefox after install).</span>
+      </div>
+      <div class="help">It needs access to all sites to drive the linked tab, take its screenshots and reach the bridge and the server.</div>
+    </div>
+    <div class="card" id="reg">
+      <h2>Registration</h2>
+      <div class="grid">
+        <div class="field">
+          <label for="regName">Name of this extension</label>
+          <input id="regName" type="text" maxlength="64" placeholder="e.g. rob-linkedin-1" />
+          <div class="help">Its own name on the server (Say To Leads is the kind of extension).</div>
+        </div>
+        <div class="field">
+          <label for="regUrl">Server URL</label>
+          <input id="regUrl" type="url" />
+          <div class="help">The server this extension registers with and takes URLs from.</div>
+        </div>
+      </div>
+      <div class="reg-row">
+        <button id="register" type="button" class="primary">Register</button>
+        <button id="forget" type="button" class="danger">Forget registration</button>
+        <span id="regStatus" class="reg-status"></span>
+      </div>
+      <div id="regDetail" class="help"></div>
+    </div>
+    <form id="form"></form>
+    <div class="bar">
+      <button id="save" class="primary">Save</button>
+      <button id="testBridge">Test bridge</button>
+      <button id="testTelegram">Test Telegram</button>
+      <button id="reset">Reset to defaults</button>
+      <span id="msg"></span>
+    </div>
+    <script src="options.js" type="module"></script>
+  </body>
+</html>
