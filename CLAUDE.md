@@ -22,64 +22,29 @@ development. Later the analyzer is switched to the Claude API (`analyzer.mode = 
 
 ## Feed
 
-Settings → Feed holds page URLs, one per line. Start opens nothing and does no job on its own; it
+Settings → Leads & job holds the leads (`task.feed`): page URLs, one per line. This list is the only source of leads;
+nothing is fetched from or sent to a server. Start needs at least one (except in mode `none`), opens nothing and does no job on its own; it
 sends screenshots and, while idle, makes small humanized mouse drifts / scroll-and-back moves
 (`human.idleMoveChance`, `human.idleScrollChance`). The first `next` action opens URL 1;
 when the job on a page is done, answer `next` again for the following URL (history is reset per
-page). After the last URL, `next` ends the run. The prompt's `FEED:` line shows `not opened yet` or
-`page i of n – <url>`. With an empty feed the run works on whatever the linked tab shows.
+page). After the last URL, `next` ends the run and a Telegram table goes out (`sendRunReport`: sent, already pending,
+failed). A new Start begins at the top of the list again. The prompt's `FEED:` line shows `not opened yet` or
+`page i of n – <url>`.
 
 Settings → First messages holds saved openers (`messages.first`); they appear in the prompt under
 `SAVED FIRST MESSAGES` and are used only when the job asks for one. `SEND MODE` (`messages.sendMode`)
 says whether to click Send (`auto`) or type, notify and pause for the human (`review`).
 
-## Relay server (registration + URL trigger)
+## Limits
 
-Settings → Registration registers the extension, under its own name, with a relay workspace
-(default `https://relay-production-7643.up.railway.app/upwork`; client in `extension/lib/relay.js`).
-Flow: `POST {url}/enrol {name,label}` → ticket → long-poll `GET {url}/enrol/{ticket}?wait=25` until an
-admin approves (→ worker id; 404 = declined) → long-poll `GET {url}/messages?wait=25` with
-`Authorization: Bearer <id>` → `POST {url}/ack {channel,seq}`. Status: none → pending → registered (no
-channel) → ready (channel allocated; the server only reveals channels through messages/notices).
-Settings → Feed & job → "URLs come from" (`task.source`): `server` or `urls` (the Settings list).
+There is no schedule: work starts with Start and ends with Stop, an error alarm or the end of the list. `loop()` waits
+(`state.wait`, status `break`) and goes on by itself when one of these holds it back (Settings → Human behaviour):
+- `human.dailySends` (default 30, 0 = no limit): connections sent today (`dayStats`, counted by `next` with `outcome: sent`).
+- `human.workStart/workEnd`: hours in which work is allowed (default: any time).
+- `human.maxActionsPerHour`.
 
-Server mode (leads = URL + name, parsed by `leadsIn` in relay.js):
-- Start: leads left in the persistent FIFO queue (`relayQueue`) come first; if it is empty, fetch the next
-  ≤10 messages (`GET /messages?limit=10`), queue their leads, reply `{"status":"fetched", url, name, job_id,
-  reply_to}` to each in its channel (`POST /publish`, id `fetched:<channel>:<seq>:<i>`), then ack (cursor
-  moves right after the last fetched). Nothing on the server → no run, status "watching".
-- A queue head leaves the queue only when its page is done (`next`), so an error halt keeps it for the next
-  Start. Queue empty → fetch again → none → run ends → watching.
-- Nothing works until **Start**: the session (`state.session`: off → on → paused) is switched only by the
-  popup buttons. Start → on (run the queue, else watch); Pause/Resume also pause/resume watching; Stop or an
-  error alarm → off = idle (no watching, no auto-start). Popup status: idle · watching · running · paused ….
-- Watching (session on, no run) = a long poll (`limit=1&wait=25`) used only as a trigger; any message/notice →
-  fetch → auto-start. A running run ignores triggers (the watch loop is off).
-- The lead's name goes to the AI as `LEAD FOR THIS PAGE`, so it is not read from the page.
-
-## Day schedule
-
-`lib/schedule.js` + the schedule section of `background.js`; Settings → Schedule (`settings.schedule`).
-- Off (`schedule.enabled = false`, also the popup's "Day schedule" switch → message `setSchedule`): works whenever
-  Start is pressed – no intervals, no daily target, no auto-start; only `human.workStart/workEnd` apply.
-- On the first wake-up of a day (worker load or the 1-min `schedule` alarm) today's schedule is made: 5–6 h
-  in 2–5 random intervals from now (not before `dayStart`), stored as `schedule {day, intervals, skipped, source}`.
-  A schedule a human set while the day was over (`nextSchedule`) is used instead.
-- Daily connections: each morning `target` = `schedule.dailySends` ±2 (random; 0 = no limit). Every `next` with
-  `outcome: sent` adds to `sent`; at the target the day is done (no more work, a new schedule goes to tomorrow).
-  A reschedule during the day keeps the target and the count.
-- Work only inside intervals: the loop waits as a break between them, watching/auto-start are off. At each
-  interval start the extension starts / resumes by itself (latest Settings), unless `schedHold` is set:
-  `stop` (Stop pressed – cleared by Start or the next day), `error` (error alarm), `done` (URL list finished).
-- Day report: when the day's final interval is over (`schedule.reported` marks it sent; a day the browser
-  was closed for is reported at the next day's first wake-up) a Telegram table goes out:
-  `| Brought | Sent | Failed | Queue |` = leads fetched from the server today, `next` outcomes `sent` / `error`
-  today (`dayStats`, counted with the weekly stats in `bumpStats`), leads left in the queue.
-- Week report: the same table for Monday–Friday (`weekRep`, keyed by the Monday) right after Friday's day
-  report; a week it missed is sent at the first wake-up on the weekend or in the next week.
-- Reschedule (Schedule button = random, or edited times → Save schedule; message `reschedule`): day over →
-  tomorrow's schedule; running in an interval → ask to pause first; now inside a new interval → ask start now,
-  else that interval is skipped and work starts at the next one.
+An idle worker is stopped by the browser; `ready` in `background.js` restores the linked tab before any message is handled.
+Settings from before 0.3.0 are converted by `migrate()` in `settings.js`.
 
 ## Inbox monitor
 
@@ -97,7 +62,7 @@ mode: `viaGemini` in `lib/analyzer.js` sends the same system text, per-turn text
 names so cost, log and mirror treat both alike. Keys of both providers live in `lib/apikey.js` (`PROVIDERS`).
 Everything below applies to either API mode.
 
-The job text lives in Settings → Feed & job → Job (`task.job`; the default is `extension/lib/job-default.js`,
+The job text lives in Settings → Leads & job → Job (`task.job`; the default is `extension/lib/job-default.js`,
 a model-facing version of `jobs/linkedin-connect.md`, so keep the two in sync). It is sent as a cached
 system block. The extension picks one random saved first message per page (`pickedMessage`).
 To watch an API run, use `python3 bridge/cli.py mirror [N]` (turns are mirrored to `bridge/data/mirror/`
@@ -145,7 +110,7 @@ model-facing form, in `lib/job-default.js` (the Settings default). In the debug 
 - Work goes to `dev`; `master` holds tested releases only. Merge `dev` into `master` (`--no-ff`) after testing.
 - `version` in `extension/manifest.json` is the only place the number is kept; the popup and Settings read it from there.
 - Every release raises it: patch (0.2.1) for fixes, minor (0.3.0) for features, major (1.0.0) when saved settings or
-  the relay / bridge protocol stop being compatible. Browsers accept only numbers and dots.
+  the bridge protocol stop being compatible. Browsers accept only numbers and dots.
 - In the same commit add the release to `CHANGELOG.md`; after merging, tag `master` with `v<version>`.
 - The GitHub repository is public: never commit keys, tokens, `extension/.env` or `bridge/data/`.
 
@@ -158,17 +123,17 @@ model-facing form, in `lib/job-default.js` (the Settings default). In the debug 
 - `extension/lib/cdpdom.js` – the invitation modal through the debugger (pierced tree: iframes, closed shadow
   roots) for add_note/note/send_invite, and `labelAt` – box clicks report the label hit and refuse forbidden buttons.
 - `extension/.env` (gitignored; template `extension/.env.example`, read by `lib/env.js`) – per-PC API key,
-  model, mode, bridge URL, Telegram token/chat, relay URL. They fill Settings fields left empty; saved values win.
+  model, mode, bridge URL, Telegram token/chat. They fill Settings fields left empty; saved values win.
 - The Claude API key is entered only in Settings → Analyzer (Save key / Remove, saved on its own after a free
   key check `GET /v1/models`; the main Save never writes it). `lib/apikey.js` holds the check and the status line
   shown under the key box; the key is never shown back, only …last4 and where it comes from (saved / .env).
   The mode is set only in Settings → Analyzer too; the popup has no AI card.
 
 - `extension/options/` – Settings: a sidebar, one section at a time (`options.html#<id>` opens one). Fields are declared
-  in `SECTIONS` in `options.js` (`when` = shown only in that mode, `min`/`max`/`int`/`check` = validated before Save,
+  in `SECTIONS` in `options.js` (`when` = shown only in that mode, `min`/`max`/`int` = validated before Save,
   `adv` = under Advanced). Save changes writes nothing while a visible field is invalid; the tests save nothing.
 - `extension/popup/` – `describe()` turns the state into the headline; only the buttons that apply now are shown.
-- `extension/background.js` – engine: loop, change detection, schedule/breaks, Telegram commands.
+- `extension/background.js` – engine: loop, change detection, limits/breaks, Telegram messages.
 - `extension/lib/` – `human.js` (timing, mouse paths, typing/typos), `input.js` (CDP vs DOM backends +
   humanizing layer), `capture.js`, `analyzer.js`, `schema.js`, `telegram.js`, `settings.js`, `profiles.js`.
 - `extension/content/` – page-side watchers (title counter, selectors, web notifications), DOM driver, debug cursor.

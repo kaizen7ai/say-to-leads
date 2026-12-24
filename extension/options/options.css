@@ -38,13 +38,6 @@ details.adv { margin-top: 24px; border-top: 1px solid var(--line); padding-top: 
 details.adv > summary { font-weight: 600; padding: 4px 0; }
 details.adv > .grid { margin-top: 12px; }
 
-.reg-row { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
-.reg-status { font-weight: 600; }
-.reg-status.ready { color: var(--ok); }
-.reg-status.pending, .reg-status.registered { color: var(--warn); }
-.reg-status.rejected, .reg-status.err { color: var(--danger); font-size: inherit; margin: 0; }
-#regDetail { white-space: pre-line; }
-
 .key-row { display: flex; gap: 8px; align-items: center; }
 .key-row input { flex: 1; min-width: 0; }
 .key-status { --c: var(--muted); margin-top: 8px; padding: 8px 12px; border-radius: 6px; color: var(--c); background: color-mix(in srgb, var(--c) 10%, transparent); }
@@ -58,15 +51,6 @@ details.adv > .grid { margin-top: 12px; }
 .list-item { display: flex; gap: 8px; align-items: flex-start; }
 .list-item .grow { display: block; }
 .list-num { min-width: 1.5em; padding-top: 6px; color: var(--muted); text-align: right; }
-.sched-list { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
-.sched-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.sched-row input { width: auto; }
-.sched-row .list-num { padding-top: 0; }
-.sched-len { min-width: 9em; margin: 0; }
-dialog { border: 1px solid var(--line); border-radius: 8px; padding: 20px; background: var(--card); color: inherit; max-width: 420px; }
-dialog p { margin: 0; }
-dialog::backdrop { background: rgb(0 0 0 / 0.45); }
-
 .bar { position: sticky; bottom: 0; background: var(--bg); padding: 12px 0; display: flex; gap: 8px; align-items: center; border-top: 1px solid var(--line); }
 #msg { color: var(--muted); }
 #msg.good { color: var(--ok); }

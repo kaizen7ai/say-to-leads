@@ -1,22 +1,21 @@
 // Engine: the run loop (capture → detect change → analyze → act like a human → wait),
-// run control, schedule/breaks, Telegram, and messaging with popup/options/content.
+// run control, limits/breaks, Telegram, and messaging with popup/options/content.
 
-import { loadSettings, saveSettings } from './lib/settings.js';
+import { loadSettings } from './lib/settings.js';
 import { CdpDom } from './lib/cdpdom.js';
 import { resolveProfile, detectHardware } from './lib/profiles.js';
 import { RunControl, StopSignal } from './lib/control.js';
 import { log, getLogs, clearLogs, setVerbose } from './lib/logger.js';
 import { captureTab, diffThumbs, blobToBase64 } from './lib/capture.js';
 import { analyze, bridgeHealth, buildUserText, estimateCost, mirrorTurn, API_MODES, activeModel } from './lib/analyzer.js';
-import { Telegram, setSenderName } from './lib/telegram.js';
-import { RelayClient, EMPTY as RELAY_EMPTY, leadsIn } from './lib/relay.js';
+import { OUTCOMES } from './lib/schema.js';
+import { Telegram } from './lib/telegram.js';
 import { CdpBackend, DomBackend, HumanInput } from './lib/input.js';
 import { HAS_DEBUGGER, IS_FIREFOX, hasSiteAccess } from './lib/platform.js';
 import { humanBetween, pointInBox, jitterPoint, chance, rnd, clamp, readingDelayMs } from './lib/human.js';
-import { dayKey, tomorrowKey, generate, clean, slotAt, intervalAt, nextSlot, dayOver, nowMin, pickTarget, targetReached } from './lib/schedule.js';
 
 const state = {
-  status: 'idle', // idle | running | paused | break | waiting_ai | watching
+  status: 'idle', // idle | running | paused | break | waiting_ai
   tabId: null,
   tabTitle: '',
   startedAt: null,
@@ -28,30 +27,17 @@ const state = {
   breakUntil: null, // end of the break between leads, while it lasts
   aiWaitingSince: null,
   error: null,
-  // The session is what the buttons switch: Start → on, Pause → paused, Resume → on, Stop (or an error
-  // alarm) → off. Nothing works while it is off – no run, no watching the server, no automatic start.
-  // On = a run, or (server mode, nothing left to do) watching the server for new leads.
-  session: 'off', // off | on | paused
-  inRun: false, // a run (not just watching) is going – restored after a worker restart to report it lost
-  relay: { ...RELAY_EMPTY }, // registration with the relay server (see lib/relay.js)
-  source: 'server', // where URLs come from: 'server' (relay queue) | 'urls' (Settings list)
-  queued: 0, // URLs from the server waiting in the queue
-  sched: null, // day schedule summary for the popup: { on, slot, until, next, over, hold }
+  inRun: false, // a run is going – restored after a worker restart to report it lost
+  leads: 0, // URLs in Settings → Leads & job
+  today: { sent: 0, limit: 0 }, // connections sent today and the daily limit (0 = none)
+  wait: null, // why a run is waiting: 'hours' | 'daily' | 'hourly'
 };
 
-// Status shown while no run is going: what the session is doing.
-const idleStatus = () =>
-  state.session === 'paused' ? 'paused'
-  : state.session === 'on' && !workAllowed() ? 'break'
-  : state.session === 'on' && state.source === 'server' ? 'watching' : 'idle';
-
 const ctl = new RunControl((status) => {
-  state.status = status === 'idle' ? idleStatus() : status;
+  state.status = status;
   if (status !== 'waiting_ai') state.aiWaitingSince = null;
   publish();
 });
-
-setSenderName(() => state.relay.name); // Telegram messages start with this extension's name
 
 let run = null; // per-run context, null while idle
 let keepAlive = null;
@@ -61,161 +47,28 @@ function publish() {
   chrome.runtime.sendMessage({ type: 'state', state }).catch(() => {});
 }
 
-function setSession(s) {
-  state.session = s;
-  if (!run) state.status = idleStatus();
-  syncWatch();
-  publish();
-}
-
 const sendToTab = (tabId, m) => chrome.tabs.sendMessage(tabId, { stl: true, ...m }, { frameId: 0 });
 
-// Restore the linked tab after a service-worker restart.
-(async () => {
+// The browser stops an idle worker and starts it again for the next message: restore the linked tab and the
+// last error first. Everything that reads the state waits for this.
+const ready = (async () => {
   const { state: saved } = await chrome.storage.session.get('state');
   if (saved) {
-    state.tabId = saved.tabId;
-    state.tabTitle = saved.tabTitle;
-    state.session = saved.session || 'off'; // watching survives a worker restart; a run does not
-    state.status = idleStatus();
+    const { tabId, tabTitle, error, lastSummary } = saved;
+    Object.assign(state, { tabId, tabTitle, error, lastSummary });
     if (saved.inRun) await halt('extension_error', 'the extension worker restarted, the run was lost');
   }
-  publish();
-  await applySource();
-  await relay.load();
-  await schedTick(); // waking up: today's schedule is made now if there is none yet
-  maybeAutoStart();
-})();
+  // Left over from versions with a lead server and a day schedule (before 0.3.0).
+  await chrome.storage.local.remove(['relay', 'relayQueue', 'schedule', 'nextSchedule', 'schedHold', 'weekRep']);
+  await refreshInfo();
+})().catch((e) => log.warn(`Restore failed: ${e.message}`));
 
-// ---------- relay server ----------
-
-const relay = new RelayClient({
-  onChange: (v) => {
-    state.relay = v;
-    syncRelayKeepAlive();
-    publish();
-  },
-  onTrigger: () => onServerTrigger().catch((e) => log.warn(`Lead fetch failed: ${e.message}`)),
-});
-
-// The long poll alone does not keep an MV3 worker alive; a periodic extension call does. The alarm
-// wakes a worker that was stopped anyway, and loading the module resumes the poll.
-let relayKeepAlive = null;
-function syncRelayKeepAlive() {
-  const on = ['pending', 'registered', 'ready'].includes(state.relay.status);
-  if (on && !relayKeepAlive) {
-    relayKeepAlive = setInterval(() => chrome.runtime.getPlatformInfo(), 20_000);
-    chrome.alarms.create('relay', { periodInMinutes: 1 });
-  } else if (!on && relayKeepAlive) {
-    clearInterval(relayKeepAlive);
-    relayKeepAlive = null;
-    chrome.alarms.clear('relay');
-  }
-}
-chrome.alarms.onAlarm.addListener((a) => a.name === 'relay' && relay.ensureLoop());
-
-// Settings → Feed & job → "URLs come from": the server (registration + lead queue) or the URL list.
-async function applySource() {
+// What the popup shows besides the run: how many leads are entered, and today's count.
+async function refreshInfo() {
   const s = await loadSettings();
-  state.source = s.task.source;
-  syncWatch();
-  state.queued = (await readQueue()).length;
+  state.leads = feedLines(s.task.feed).length;
+  state.today = { sent: await sentToday(), limit: Number(s.human.dailySends) || 0 };
   publish();
-}
-chrome.storage.onChanged.addListener((ch, area) => area === 'local' && ch.settings && applySource());
-
-// "Watching": idle in server mode, holding a question open for the server's "new leads" trigger.
-// While a run works through its queue, triggers are ignored (not even asked for); the run fetches
-// the next leads itself when the queue is empty.
-// Watching runs only while the session is on (Start pressed, not paused or stopped) and no run is going.
-function syncWatch() {
-  relay.setConsume(state.source === 'server' && !run && state.session === 'on' && workAllowed());
-}
-
-// ---------- lead queue (server mode) ----------
-//
-// Leads wait in a persistent FIFO queue (chrome.storage.local, survives restarts and errors).
-// The head is the lead being worked on; it leaves the queue only when its page is done ("next"),
-// so a run stopped by an error starts again on the same lead.
-
-const FETCH_LIMIT = 10;
-let queueOp = Promise.resolve();
-async function readQueue() {
-  const { relayQueue = [] } = await chrome.storage.local.get('relayQueue');
-  return relayQueue.map((l) => (typeof l === 'string' ? { url: l, name: null, key: l } : l)); // older versions stored bare URLs
-}
-function withQueue(fn) {
-  const op = queueOp.then(async () => {
-    const q = await readQueue();
-    const out = await fn(q);
-    await chrome.storage.local.set({ relayQueue: q });
-    state.queued = q.length;
-    if (run?.server && state.feed) state.feed.total = Math.max(state.feed.index, 0) + q.length;
-    return out;
-  });
-  queueOp = op.catch(() => {});
-  return op;
-}
-
-// Fetch up to 10 leads from right after the last fetch: queue them, reply "fetched" to each lead on the
-// server, then acknowledge, which moves this extension's cursor past them. Returns how many were queued.
-let fetchOp = Promise.resolve(0);
-function fetchLeads() {
-  const op = fetchOp.then(async () => {
-    const { messages } = await relay.get({ limit: FETCH_LIMIT });
-    if (!messages.length) return 0;
-    const last = {};
-    const leads = [];
-    for (const m of messages) {
-      if (m.channel && Number.isFinite(m.seq)) last[m.channel] = Math.max(last[m.channel] ?? -Infinity, m.seq);
-      if (m.sender && m.sender === state.relay.workerId) continue; // our own replies
-      if (m.body && typeof m.body === 'object' && m.body.status === 'fetched') continue; // anyone's fetched marks
-      const found = leadsIn(m);
-      if (!found.length) log.info(`Server message #${m.seq} has no lead (trigger or note) – skipped`);
-      leads.push(...found);
-    }
-    const added = await withQueue((q) => {
-      const have = new Set(q.map((l) => l.key));
-      const fresh = leads.filter((l) => !have.has(l.key));
-      q.push(...fresh);
-      return fresh;
-    });
-    for (const l of added) {
-      const reply = { status: 'fetched', url: l.url, ...(l.name && { name: l.name }), ...(l.job && { job_id: l.job }), reply_to: l.seq, by: state.relay.name };
-      await relay.publish(l.channel, reply, `fetched:${l.key}`).catch((e) => log.warn(`Fetched mark for ${l.name || l.url} failed: ${e.message}`));
-    }
-    await relay.ack(last);
-    if (added.length) await bumpStats({ fetched: added.length });
-    log.info(`Fetched ${added.length} lead(s) from the server – ${state.queued} in the queue`, added.map((l) => l.name || l.url));
-    publish();
-    return added.length;
-  });
-  fetchOp = op.catch(() => 0);
-  return op;
-}
-
-// The server's trigger while watching: fetch, then start working if anything came.
-async function onServerTrigger() {
-  if (run || state.source !== 'server') return; // a run ignores triggers; it fetches when its queue is empty
-  if ((await readQueue()).length) return maybeAutoStart(); // leads still to do (e.g. stopped by an error) come first
-  const n = await fetchLeads();
-  if (n) maybeAutoStart();
-}
-
-async function maybeAutoStart() {
-  if (ctl.active || run || state.session !== 'on' || state.source !== 'server' || !state.relay.workerId || !workAllowed()) return;
-  const q = await readQueue();
-  state.queued = q.length;
-  if (!q.length) return;
-  if (!state.tabId) {
-    log.warn(`${q.length} lead(s) are waiting – link a tab and press Start`);
-    return publish();
-  }
-  await start().catch((e) => {
-    log.warn(`Could not start on the queued leads: ${e.message}`);
-    state.error = e.message;
-    publish();
-  });
 }
 
 // ---------- messaging ----------
@@ -229,8 +82,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 });
 
 async function handle(msg, sender) {
+  await ready;
   switch (msg.type) {
     case 'getState':
+      await refreshInfo();
       return { state, logs: await getLogs(), hardware: detectHardware(), autoProfile: resolveProfile('auto').name };
     case 'linkTab': {
       if (ctl.active) throw new Error('Stop the run before linking another tab.');
@@ -250,53 +105,27 @@ async function handle(msg, sender) {
       return {};
     case 'start':
       state.error = null; // a human checked and starts again
-      await setHold(null);
-      setSession('on');
       await start().catch((e) => {
         state.error = e.message; // kept in the state, so the popup still shows it after an update or a reopen
-        setSession('off');
+        publish();
         throw e;
       });
       return {};
-    case 'relayRegister':
-      await relay.register(msg.url, msg.name);
-      return {};
-    case 'relayForget':
-      await relay.forget();
-      return {};
     case 'stop':
-      if (!run && state.session !== 'off') log.info('Stopped watching the server');
-      await setHold('stop'); // the schedule starts nothing until Start (or the next day)
-      setSession('off');
       await stop('stopped by user');
       return {};
     case 'pause':
-      if (run) ctl.pause();
-      else if (state.session === 'on') setSession('paused'); // stop watching, keep the session
-      log.info(run ? 'Paused' : 'Paused watching the server');
+      ctl.pause();
+      log.info('Paused');
       return {};
     case 'resume':
       // Settings changed while paused (analyzer mode, model, job, messages…) apply from here on.
       // The input driver and the hardware profile stay as they were at Start.
-      await resumeAll('Resumed');
+      if (!run) return {};
+      await reloadRunSettings();
+      ctl.resume();
+      log.info('Resumed');
       return {};
-    case 'schedule':
-      await schedTick();
-      return { schedule: await schedInfo() };
-    case 'setSchedule': {
-      // The popup's "Day schedule" switch = Settings → Schedule → Work by the day schedule.
-      // Off: work whenever Start is pressed (work hours only), no intervals, no daily number, no auto-start.
-      const s = await loadSettings();
-      s.schedule.enabled = !!msg.enabled;
-      await saveSettings(s);
-      log.info(msg.enabled ? 'Day schedule on – work only inside its intervals' : 'Day schedule off – works whenever you press Start, no daily limit');
-      await schedTick();
-      return {};
-    }
-    case 'scheduleGenerate':
-      return scheduleGenerate();
-    case 'reschedule':
-      return reschedule(msg.intervals, msg.answer || {});
     case 'clearLogs':
       clearLogs();
       return {};
@@ -318,7 +147,8 @@ async function handle(msg, sender) {
   throw new Error(`unknown message ${msg.type}`);
 }
 
-chrome.tabs.onRemoved.addListener((tabId) => {
+chrome.tabs.onRemoved.addListener(async (tabId) => {
+  await ready;
   if (tabId !== state.tabId) return;
   if (ctl.active) stop('linked tab was closed');
   else {
@@ -335,7 +165,7 @@ async function start() {
   const tab = await chrome.tabs.get(state.tabId).catch(() => null);
   if (!tab) throw new Error('Linked tab no longer exists – link a tab again.');
 
-  // Firefox MV3 may leave host access ungranted: no content script, screenshot, bridge or relay without it.
+  // Firefox MV3 may leave host access ungranted: no content script, screenshot, or bridge without it.
   if (!(await hasSiteAccess())) {
     throw new Error('The extension has no access to websites yet – open Settings and press "Grant site access" at the top.');
   }
@@ -352,26 +182,8 @@ async function start() {
   if (settings.analyzer.mode === 'gemini' && !String(settings.analyzer.geminiKey || '').trim()) {
     throw new Error('Gemini API mode needs a Gemini API key: enter it in Settings → Analyzer and press Save key (or switch the AI to Debug).');
   }
-  const server = settings.task.source === 'server';
-  if (server && !state.relay.workerId) {
-    const why = {
-      none: 'Register this extension with the server first (Settings → Registration)',
-      rejected: 'The server declined the registration – register again (Settings → Registration)',
-      pending: 'Waiting for the server to approve the registration',
-    }[state.relay.status] || 'Not registered with the server';
-    // The URL list in Settings is used only when "URLs come from" is URL list – say so, it is easy to miss.
-    throw new Error(`${why}. To work through the Page URLs in Settings instead, set Feed & job → "URLs come from" to URL list and Save.`);
-  }
-
-  // Server mode: leads not handled yet come first; with none, fetch the next ones from the server.
-  // With nothing there either, there is no run: the extension watches for the server's trigger.
-  let queue = server ? await readQueue() : [];
-  if (server && !queue.length && (await fetchLeads())) queue = await readQueue();
-  if (server && !queue.length) {
-    log.info('No leads on the server – watching for new ones');
-    return setSession('on');
-  }
-  const feed = server ? [] : parseFeed(settings.task.feed);
+  const feed = parseFeed(settings.task.feed);
+  if (!feed.length && settings.analyzer.mode !== 'none') throw new Error('Add at least one lead in Settings → Leads & job first.');
   if (/^(chrome|edge|about|chrome-extension|moz-extension|view-source|resource|devtools):/.test(tab.url || '')) throw new Error('Browser internal pages cannot be automated.');
 
   setVerbose(settings.debug.verbose);
@@ -392,7 +204,6 @@ async function start() {
     telegram,
     input: new HumanInput(backend, { profile, human: settings.human, ctl, tabId: tab.id, showCursor: settings.input.showCursor }),
     feed,
-    server,
     feedIndex: -1, // nothing opened yet; the first "next" opens feed[0]
     nextPage: false, // set by the "next" action, handled at the end of the cycle
     pick: pickMessage(settings), // saved first message to use on the current page (random per page)
@@ -402,6 +213,8 @@ async function start() {
     lastAnalysisAt: 0,
     lastActions: [],
     actionTimes: [],
+    results: { sent: 0, pending: 0, error: 0 }, // for the report at the end of the list
+    waiting: null, // what the run waits for, see loop()
   };
   Object.assign(state, {
     startedAt: Date.now(),
@@ -411,10 +224,9 @@ async function start() {
     error: null,
     lastSummary: '',
     stats: { cycles: 0, analyses: 0, actions: 0, events: 0, cost: 0 },
-    feed: server ? { index: -1, total: queue.length, url: queue[0].url } : feed.length ? { index: -1, total: feed.length, url: feed[0] } : null,
+    feed: feed.length ? { index: -1, total: feed.length, url: feed[0] } : null,
   });
   state.inRun = true;
-  syncWatch(); // a run ignores the server's triggers
   ctl.start();
   keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(), 20_000); // keeps the MV3 worker alive while running
 
@@ -446,8 +258,6 @@ async function halt(kind, text, photo = null) {
   const [key, label] = ALERTS[kind];
   (kind === 'extension_error' ? log.error : log.warn)(`${label}: ${text}`);
   state.error = `${label}: ${text} – check, then press Start.`;
-  state.session = 'off'; // no watching, no automatic start until a human presses Start
-  await setHold('error'); // the schedule does not start it either
   const settings = run?.settings ?? (await loadSettings());
   if (settings.telegram.alerts[key]) {
     const tg = run?.telegram ?? new Telegram(settings.telegram);
@@ -455,36 +265,49 @@ async function halt(kind, text, photo = null) {
     if (kind === 'weekly_limit') await sendWeeklySummary(tg);
   }
   await stop(label);
-  setSession('off'); // also when no run was going (e.g. lost in a worker restart)
+  publish(); // also when no run was going (e.g. lost in a worker restart)
 }
 
 // ---------- weekly summary ----------
 // Lead results since the last weekly-limit stop. When LinkedIn's weekly limit stops the run, they go to
 // Telegram as a table and start again from zero for the next week.
 
-const OUTCOME_FIELD = { sent: 'sent', pending: 'pending', error: 'error' };
 let statsOp = Promise.resolve();
+const dayKey = () => new Date().toLocaleDateString('sv'); // local YYYY-MM-DD
 // Counts go to the week (weekStats) and to the day (dayStats, started over on a new day).
-function bumpStats(delta) {
+function bumpStats(field) {
   statsOp = statsOp.then(async () => {
-    const got = await chrome.storage.local.get(['weekStats', 'dayStats', 'weekRep']);
-    const w = got.weekStats ?? { since: Date.now(), fetched: 0, sent: 0, pending: 0, error: 0 };
-    const d = got.dayStats?.day === dayKey() ? got.dayStats : { day: dayKey(), fetched: 0, sent: 0, pending: 0, error: 0 };
-    const r = got.weekRep?.week === weekKey() ? got.weekRep : { week: weekKey(), fetched: 0, sent: 0, pending: 0, error: 0 };
-    for (const [k, n] of Object.entries(delta)) {
-      w[k] = (w[k] || 0) + n;
-      d[k] = (d[k] || 0) + n;
-      r[k] = (r[k] || 0) + n;
-    }
-    await chrome.storage.local.set({ weekStats: w, dayStats: d, weekRep: r });
+    const got = await chrome.storage.local.get(['weekStats', 'dayStats']);
+    const w = got.weekStats ?? { since: Date.now(), sent: 0, pending: 0, error: 0 };
+    const d = got.dayStats?.day === dayKey() ? got.dayStats : { day: dayKey(), sent: 0, pending: 0, error: 0 };
+    w[field] = (w[field] || 0) + 1;
+    d[field] = (d[field] || 0) + 1;
+    await chrome.storage.local.set({ weekStats: w, dayStats: d });
   }).catch((e) => log.warn(`Lead stats not saved: ${e.message}`));
   return statsOp;
 }
 
-// Leads not done yet; the one a run stopped on is still at the head of the queue.
-async function leadsLeft() {
-  return run?.server || !run ? (await readQueue()).length : Math.max(run.feed.length - Math.max(run.feedIndex, 0), 0);
+async function sentToday() {
+  await statsOp;
+  const { dayStats } = await chrome.storage.local.get('dayStats');
+  return dayStats?.day === dayKey() ? dayStats.sent || 0 : 0;
 }
+
+// The result of the page that is done.
+async function countResult(outcome) {
+  run.results[outcome]++;
+  await bumpStats(outcome);
+  const limit = Number(run.settings.human.dailySends) || 0;
+  state.today = { sent: await sentToday(), limit };
+  publish();
+  if (outcome === 'sent' && limit && state.today.sent === limit && run.feedIndex + 1 < run.feed.length) {
+    log.info(`Today's ${limit} connections are sent`);
+    await run.telegram.send(`✅ Today's ${limit} connections are sent. The run goes on tomorrow if the browser stays open.`).catch(() => {});
+  }
+}
+
+// Leads not done yet, with the one the run stopped on.
+const leadsLeft = () => (run ? run.feed.length - Math.max(run.feedIndex, 0) : 0);
 
 // A monospace table for Telegram: cols = [[header, [cell, …]], …].
 function tgTable(cols) {
@@ -497,60 +320,23 @@ function tgTable(cols) {
   return `<pre>${esc(lines.join('\n'))}</pre>`;
 }
 
-// The week a day belongs to: the dayKey of its Monday.
-function weekKey(d = new Date()) {
-  const m = new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7));
-  return dayKey(m);
-}
-const keyDate = (key) => new Date(`${key}T12:00`);
-const fmtDay = (key) => keyDate(key).toLocaleDateString([], { month: 'short', day: 'numeric' });
-
-// Brought from the server, sent, failed (outcome error), left in the queue – as a Telegram table.
-async function sendReport(title, s) {
-  const queue = await leadsLeft();
-  const cols = [['Brought', [String(s.fetched || 0)]], ['Sent', [String(s.sent || 0)]], ['Failed', [String(s.error || 0)]], ['Queue', [String(queue)]]];
-  const tg = run?.telegram ?? new Telegram((await loadSettings()).telegram);
-  const ok = await tg.send(`${title}\n${tgTable(cols)}`, null, { dedupe: false, html: true }).catch(() => false);
-  log.info(`${title.replace(/<[^>]+>/g, '')}${ok ? '' : ' (not sent to Telegram)'}`, { ...s, queue });
-}
-
-// The day's report, once the day's work is over; on a Friday the week's report follows.
-async function sendDayReport(day) {
-  await statsOp;
-  const { dayStats } = await chrome.storage.local.get('dayStats');
-  await sendReport(`📅 <b>Day report</b> (${fmtDay(day)})`, dayStats?.day === day ? dayStats : {});
-  if (keyDate(day).getDay() === 5) await sendWeekReport(weekKey(keyDate(day)));
-}
-
-// The week's report (Monday to Friday), once per week.
-async function sendWeekReport(week) {
-  await statsOp;
-  const { weekRep } = await chrome.storage.local.get('weekRep');
-  const r = weekRep?.week === week ? weekRep : { week, fetched: 0, sent: 0, pending: 0, error: 0 };
-  if (r.reported) return;
-  const fri = keyDate(week);
-  fri.setDate(fri.getDate() + 4);
-  await sendReport(`🗓 <b>Week report</b> (${fmtDay(week)} – ${fmtDay(dayKey(fri))})`, r);
-  await chrome.storage.local.set({ weekRep: { ...r, reported: true } });
-}
-
-// A week whose Friday report never went out (browser closed, no schedule that day): sent late, once.
-async function catchUpWeekReport() {
-  const { weekRep } = await chrome.storage.local.get('weekRep');
-  if (!weekRep || weekRep.reported) return;
-  const now = new Date();
-  if (weekRep.week !== weekKey() || now.getDay() === 6 || now.getDay() === 0) await sendWeekReport(weekRep.week);
+// The results of a finished list, as a Telegram table.
+async function sendRunReport() {
+  const r = run.results;
+  const cols = [['Sent', [String(r.sent)]], ['Already pending', [String(r.pending)]], ['Failed', [String(r.error)]]];
+  await run.telegram.send(`🏁 <b>All ${run.feed.length} leads are done</b>\n${tgTable(cols)}`, null, { dedupe: false, html: true }).catch(() => false);
+  log.info('Run report', { ...r });
 }
 
 async function sendWeeklySummary(tg) {
   await statsOp;
-  const { weekStats: w = { since: Date.now(), fetched: 0, sent: 0, pending: 0, error: 0 } } = await chrome.storage.local.get('weekStats');
-  const notSent = [`${w.error} error`, `${w.pending} pending`, `${await leadsLeft()} left`];
-  const cols = [['Fetched', [String(w.fetched)]], ['Not sent', notSent], ['Sent', [String(w.sent)]]];
+  const { weekStats: w = { since: Date.now(), sent: 0, pending: 0, error: 0 } } = await chrome.storage.local.get('weekStats');
+  const notSent = [`${w.error} error`, `${w.pending} pending`, `${leadsLeft()} left`];
+  const cols = [['Sent', [String(w.sent)]], ['Not sent', notSent]];
   const since = new Date(w.since).toLocaleDateString([], { month: 'short', day: 'numeric' });
   const ok = await tg.send(`📊 <b>This week's connections</b> (since ${since})\n${tgTable(cols)}`, null, { dedupe: false, html: true });
   log.info('Weekly summary', { ...w, left: notSent[2] });
-  if (ok) await chrome.storage.local.set({ weekStats: { since: Date.now(), fetched: 0, sent: 0, pending: 0, error: 0 } });
+  if (ok) await chrome.storage.local.set({ weekStats: { since: Date.now(), sent: 0, pending: 0, error: 0 } });
 }
 
 async function cleanup() {
@@ -559,16 +345,13 @@ async function cleanup() {
   const r = run;
   run = null;
   state.inRun = false;
-  if (r && !r.server) {
-    state.session = 'off'; // a URL list is done; only server mode goes on watching
-    if (!hold) await setHold('done'); // and the schedule does not start the list over
-  }
+  state.wait = null;
   if (ctl.active) ctl.stop();
   if (r) {
     r.telegram.stopPolling();
     await r.backend.dispose();
   }
-  setSession(state.session); // back to watching (session on) or idle
+  publish();
 }
 
 function onDebuggerDetached(reason) {
@@ -580,19 +363,17 @@ function onDebuggerDetached(reason) {
 // ---------- feed ----------
 
 // One URL per line; blank lines and #comments are skipped, a missing scheme means https.
+const feedLines = (text) => String(text || '').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
+
 function parseFeed(text) {
-  return String(text || '')
-    .split('\n')
-    .map((l) => l.trim())
-    .filter((l) => l && !l.startsWith('#'))
-    .map((l) => {
-      let u = null;
-      try {
-        u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(l) ? l : `https://${l}`);
-      } catch {}
-      if (!u || !/^https?:$/.test(u.protocol)) throw new Error(`Feed line is not a web URL: ${l}`);
-      return u.href;
-    });
+  return feedLines(text).map((l) => {
+    let u = null;
+    try {
+      u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(l) ? l : `https://${l}`);
+    } catch {}
+    if (!u || !/^https?:$/.test(u.protocol)) throw new Error(`This line in Settings → Leads & job is not a web address: ${l}`);
+    return u.href;
+  });
 }
 
 // Open a URL in the linked tab and wait until it has loaded (or give up after 45 s).
@@ -631,147 +412,35 @@ async function leadBreak() {
 
 // Move the linked tab to feed entry i, or end the run after the last one.
 async function openFeedPage(i) {
-  if (run.server) {
-    // The lead before is done: it leaves the queue now (not when it opened), so an error keeps it queued.
-    const done = run.lead;
-    if (done) await withQueue((q) => q[0]?.key === done.key && q.shift());
-    run.lead = null;
-    let q = await readQueue();
-    if (!q.length && (await fetchLeads())) q = await readQueue(); // queue done → the next leads from the server
-    if (q.length) {
-      run.lead = q[0];
-      run.feed.push(q[0].url);
-    }
-  }
   const { feed } = run;
   if (i >= feed.length) {
-    log.info(run.server ? `All leads done (${feed.length} this run) – watching the server for new ones` : `Feed finished (${feed.length} pages)`);
-    await stop(run.server ? 'queue empty' : 'feed finished');
+    log.info(`All leads are done (${feed.length})`);
+    await sendRunReport();
+    await stop('all leads are done');
     throw new StopSignal();
   }
   if (i > 0) await leadBreak(); // a person takes a break before the next lead
   run.feedIndex = i;
-  const total = run.server ? i + state.queued : feed.length;
+  const total = feed.length;
   state.feed = { index: i, total, url: feed[i] };
-  log.info(`Feed ${i + 1}/${total}: ${run.lead?.name ? `${run.lead.name} – ` : ''}${feed[i]}`);
+  log.info(`Feed ${i + 1}/${total}: ${feed[i]}`);
   await navigate(state.tabId, feed[i]);
   // Fresh page, fresh short-term memory; analyze it right away.
   Object.assign(run, { history: [], lastActions: [], lastThumb: null, lastAnalysisAt: 0, events: [], pick: pickMessage(run.settings) });
   publish();
 }
 
-// ---------- schedule ----------
+// ---------- settings, limits ----------
 
-// Day schedule (lib/schedule.js). Made when the extension wakes up on a new day; the extension works only
-// inside its intervals: at each interval start it starts (or resumes) by itself, between intervals a run
-// waits as a break and watching the server stops. A human can reschedule in Settings → Schedule.
-// hold = why the schedule must not start anything: 'stop' (Stop pressed – until Start or the next day),
-// 'error' (an error alarm – until Start), 'done' (a URL list finished – until Start).
-
-let schedCfg = null; // settings.schedule
-let sched = null; // today's schedule
-let lastSlot = -1; // interval we were in at the last tick
-let hold = null;
-
-const fmtIv = (iv) => `${iv.start}–${iv.end}`;
-
-async function setHold(h) {
-  hold = h;
-  await chrome.storage.local.set({ schedHold: h });
-  publishSched();
-}
-
-// Today's schedule; on the first wake-up of a day it is made (or taken from what a human set for that day).
-async function ensureToday() {
-  schedCfg = (await loadSettings()).schedule;
-  const got = await chrome.storage.local.get(['schedule', 'nextSchedule', 'schedHold']);
-  hold = got.schedHold ?? null;
-  const today = dayKey();
-  if (got.schedule?.day === today) return (sched = got.schedule);
-  const old = got.schedule;
-  if (old?.intervals?.length && !old.reported) { // the browser was closed before that day's report went out
-    old.reported = true;
-    await chrome.storage.local.set({ schedule: old });
-    await sendDayReport(old.day);
-  }
-  await catchUpWeekReport();
-  if (!schedCfg.enabled) return (sched = null);
-  const next = got.nextSchedule;
-  const target = pickTarget(schedCfg);
-  sched = next?.day === today
-    ? { day: today, intervals: next.intervals, skipped: [], source: 'manual', at: Date.now(), target, sent: 0 }
-    : { day: today, intervals: generate(schedCfg, nowMin()), skipped: [], source: 'auto', at: Date.now(), target, sent: 0 };
-  await chrome.storage.local.set({ schedule: sched });
-  if (next && next.day <= today) await chrome.storage.local.remove('nextSchedule');
-  if (hold === 'stop') await setHold(null); // a Stop holds for the day it was pressed
-  lastSlot = -1;
-  log.info(`Today's schedule (${sched.source === 'manual' ? 'set by you' : 'random'}): ${sched.intervals.map(fmtIv).join(', ')}${target ? ` · ${target} connections` : ''}`);
-  return sched;
-}
-
-// The day's work is done: the last interval is over, or the day's number of connections is sent.
-const dayDone = () => !!sched && (dayOver(sched) || targetReached(sched));
-
-// The interval to work in now (-1 = none, also once the day's connections are sent).
-const workSlot = () => (targetReached(sched) ? -1 : slotAt(sched));
-
-function publishSched() {
-  const on = !!schedCfg?.enabled;
-  const slot = on ? workSlot() : -1;
-  state.sched = on
-    ? { on, slot, until: slot >= 0 ? sched.intervals[slot].end : null, next: dayDone() ? null : nextSlot(sched)?.start || null, over: dayDone(), hold, sent: sched?.sent || 0, target: sched?.target ?? null }
-    : { on: false };
-  if (!run) state.status = idleStatus();
-  publish();
-}
-
-let tickOp = Promise.resolve();
-function schedTick() {
-  tickOp = tickOp.then(tickNow).catch((e) => log.warn(`Schedule: ${e.message}`));
-  return tickOp;
-}
-
-async function tickNow() {
-  await ensureToday();
-  if (schedCfg.enabled && sched?.intervals.length && !sched.reported && dayOver(sched)) {
-    sched.reported = true; // the final interval is over: the day's report, once
-    await chrome.storage.local.set({ schedule: sched });
-    await sendDayReport(sched.day);
-  }
-  const slot = schedCfg.enabled ? workSlot() : -1;
-  publishSched();
-  syncWatch();
-  if (!schedCfg.enabled || slot === lastSlot) return;
-  const left = lastSlot;
-  lastSlot = slot;
-  if (slot < 0) {
-    if (left >= 0) log.info(`Interval ${fmtIv(sched.intervals[left])} is over${nextSlot(sched) ? ` – next at ${nextSlot(sched).start}` : ' – done for today'}`);
-    return;
-  }
-  const iv = sched.intervals[slot];
-  if (hold) return log.info(`Interval ${fmtIv(iv)} – not starting (${{ stop: 'stopped by you', error: 'stopped by an error alarm', done: 'the URL list is done' }[hold]}; press Start)`);
-  log.info(`Interval ${fmtIv(iv)} begins`);
-  if (run) return ctl.paused ? resumeAll('Resumed for the interval') : undefined;
-  if (state.session === 'paused') return resumeAll('Resumed for the interval');
-  setSession('on');
-  await start().catch((e) => {
-    log.warn(`Scheduled start failed: ${e.message}`);
-    state.error = e.message;
-    setSession('off');
-  });
-}
-
-chrome.alarms.create('schedule', { periodInMinutes: 1 });
-chrome.alarms.onAlarm.addListener((a) => a.name === 'schedule' && schedTick());
 chrome.storage.onChanged.addListener((ch, area) => {
   if (area !== 'local' || !ch.settings) return;
   settingsChanged = true; // a run picks them up at its next cycle
-  schedTick();
+  refreshInfo();
 });
 
-// Saved Settings reach a running run at its next cycle (and on Resume / a new interval), in every
+// Saved Settings reach a running run at its next cycle (and on Resume), in every
 // analyzer mode: job, messages, send mode, analyzer mode and model, human timing, Telegram, watchers…
-// Only the input driver and the hardware profile stay as they were at Start (they need a new Start).
+// Only the lead list, the input driver and the hardware profile stay as they were at Start.
 let settingsChanged = false;
 async function reloadRunSettings() {
   settingsChanged = false;
@@ -795,97 +464,9 @@ async function reloadRunSettings() {
   if (run.pick != null && run.pick >= s.messages.first.length) run.pick = pickMessage(s); // the picked message was removed
 }
 
-async function resumeAll(what) {
-  if (run) {
-    await reloadRunSettings();
-    ctl.resume();
-    log.info(what);
-  } else if (state.session === 'paused') {
-    setSession('on');
-    log.info(`${what} – watching the server`);
-    onServerTrigger().catch((e) => log.warn(`Lead fetch failed: ${e.message}`)); // look now, not at the next trigger
-  }
-}
-
-// One more connection sent today; at the day's number the work stops until tomorrow.
-async function countSent() {
-  if (!schedCfg?.enabled || !sched || sched.day !== dayKey()) return;
-  sched.sent = (sched.sent || 0) + 1;
-  await chrome.storage.local.set({ schedule: sched });
-  if (sched.sent === sched.target) {
-    log.info(`Today's ${sched.target} connections are sent – done for today`);
-    await run?.telegram.send(`✅ Today's ${sched.target} connections are sent – done for today.`).catch(() => {});
-  }
-  publishSched();
-}
-
-async function schedInfo() {
-  const { nextSchedule } = await chrome.storage.local.get('nextSchedule');
-  return {
-    enabled: !!schedCfg?.enabled,
-    today: sched,
-    next: nextSchedule?.day === tomorrowKey() ? nextSchedule : null,
-    over: dayDone(),
-    slot: workSlot(),
-    running: !!run && !ctl.paused && workSlot() >= 0,
-    hold,
-  };
-}
-
-// Random intervals for the day a reschedule goes to: today from now, or tomorrow when today's work is over.
-async function scheduleGenerate() {
-  await ensureToday();
-  const over = dayDone();
-  return { intervals: generate(schedCfg, over ? 0 : nowMin()), day: over ? 'tomorrow' : 'today' };
-}
-
-// A human's new schedule. Asks back (answer.pause / answer.start) before changing anything:
-// - today's work is over ("sleeping") → it becomes tomorrow's schedule;
-// - running inside an interval → the run must be paused first ({ask: 'pause'});
-// - now falls inside a new interval → start now, or skip that interval ({ask: 'start'}).
-async function reschedule(intervals, answer) {
-  const list = clean(intervals);
-  if (!list.length) throw new Error('Add at least one interval.');
-  await ensureToday();
-  if (dayDone()) {
-    await chrome.storage.local.set({ nextSchedule: { day: tomorrowKey(), intervals: list, at: Date.now() } });
-    log.info(`Tomorrow's schedule set: ${list.map(fmtIv).join(', ')}`);
-    return { saved: 'tomorrow' };
-  }
-  const running = !!run && !ctl.paused && workSlot() >= 0;
-  if (running && answer.pause === undefined) return { ask: 'pause' };
-  if (running && !answer.pause) return { saved: false };
-  const cur = intervalAt(list);
-  if (cur >= 0 && answer.start === undefined) return { ask: 'start', interval: list[cur] };
-
-  if (running) {
-    ctl.pause();
-    log.info('Paused for the new schedule');
-  }
-  const skip = cur >= 0 && !answer.start;
-  // The day's number of connections stays what the morning set (and what was sent so far counts).
-  const target = sched ? sched.target ?? null : pickTarget(schedCfg);
-  sched = { day: dayKey(), intervals: list, skipped: skip ? [cur] : [], source: 'manual', at: Date.now(), target, sent: sched?.sent || 0 };
-  await chrome.storage.local.set({ schedule: sched });
-  log.info(`New schedule for today: ${list.map(fmtIv).join(', ')}${skip ? ` (${fmtIv(list[cur])} skipped)` : ''}`);
-  if (cur >= 0 && answer.start) {
-    state.error = null; // starting now is the same as pressing Start
-    await setHold(null);
-  }
-  lastSlot = -1; // the interval we are in now (if any) begins now
-  await schedTick();
-  return { saved: 'today', started: cur >= 0 && !!answer.start };
-}
-
 function pickMessage(settings) {
   const n = settings.messages.first.length;
   return n ? Math.floor(Math.random() * n) : null;
-}
-
-// Work is allowed now: inside a schedule interval, or (schedule off) inside the work hours.
-function workAllowed(h) {
-  if (schedCfg?.enabled) return workSlot() >= 0;
-  return h ? inWorkHours(h) : true;
 }
 
 function inWorkHours(h) {
@@ -915,27 +496,19 @@ async function loop() {
     const { settings, profile } = run;
     const h = settings.human;
 
-    if (!workAllowed(h)) {
-      if (!run.offSchedule) {
-        const nx = dayDone() ? null : nextSlot(sched);
-        log.info(!schedCfg?.enabled ? 'Outside working hours – waiting'
-          : targetReached(sched) ? `Today's ${sched.target} connections are sent – waiting for tomorrow`
-          : `Outside the schedule – waiting for ${nx ? `the interval at ${nx.start}` : 'tomorrow'}`);
-      }
-      run.offSchedule = true;
+    // Why the run must wait now, if it must. It goes on by itself, with the latest Settings.
+    const wait = !inWorkHours(h) ? 'hours' : state.today.limit && (await sentToday()) >= state.today.limit ? 'daily' : overActionBudget() ? 'hourly' : null;
+    if (wait) {
+      if (run.waiting !== wait) log.info({ hours: 'Outside the work hours – waiting', daily: "Today's connections are sent – waiting for tomorrow", hourly: 'Hourly action limit reached – waiting' }[wait]);
+      run.waiting = state.wait = wait;
       ctl.set('break');
       await ctl.sleep(30_000);
       continue;
     }
-    if (run.offSchedule) {
-      run.offSchedule = false;
-      await reloadRunSettings(); // a new interval works with the latest Settings
-      continue;
-    }
-    if (overActionBudget()) {
-      if (state.status !== 'break') log.info('Hourly action limit reached – idling');
-      ctl.set('break');
-      await ctl.sleep(60_000);
+    if (run.waiting) {
+      run.waiting = state.wait = null;
+      await refreshInfo(); // a new day starts the count over
+      await reloadRunSettings();
       continue;
     }
 
@@ -1024,7 +597,6 @@ async function cycle() {
     job: settings.task.job,
     firstMessages: settings.messages.first,
     pickedMessage: run.pick,
-    lead: run.server && run.lead ? { name: run.lead.name, url: run.lead.url } : null,
     sendMode: settings.messages.sendMode,
     inbox,
     page: { url: vp.url, title: vp.title, viewport: { w: vp.w, h: vp.h } },
@@ -1363,9 +935,8 @@ async function executeActions(actions, vp, shot) {
           break;
         case 'next':
           // The API schema makes "outcome" required, so the "next" that only opens page 1 carries one too.
-          if (OUTCOME_FIELD[a.outcome] && run.feedIndex >= 0) await bumpStats({ [OUTCOME_FIELD[a.outcome]]: 1 });
-          if (a.outcome === 'sent' && run.feedIndex >= 0) await countSent();
-          if (run.feed.length || run.server) run.nextPage = true;
+          if (OUTCOMES.includes(a.outcome) && run.feedIndex >= 0) await countResult(a.outcome);
+          if (run.feed.length) run.nextPage = true;
           else log.warn('"next" ignored – the feed is empty');
           break;
         case 'pause':

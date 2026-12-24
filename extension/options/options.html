@@ -17,31 +17,9 @@
     <main>
       <div class="card access hidden" id="access">
         <h2>Site access</h2>
-        <p class="intro">The extension can't reach websites yet, which is usual in Firefox after installing. It needs access to all sites to drive the linked tab, take its screenshots and reach the bridge and the server.</p>
+        <p class="intro">The extension can't reach websites yet, which is usual in Firefox after installing. It needs access to all sites to drive the linked tab, take its screenshots and reach the AI.</p>
         <button id="grantAccess" type="button" class="primary">Grant site access</button>
       </div>
-
-      <section class="pane hidden" id="pane-registration" aria-labelledby="h-registration">
-        <h2 id="h-registration">Registration</h2>
-        <p class="intro">Connects this extension to the server that sends leads. A person approves each request there. Not needed if you use your own URL list.</p>
-        <div class="grid">
-          <div class="field">
-            <label for="regName">Name of this extension</label>
-            <input id="regName" type="text" maxlength="64" placeholder="e.g. rob-linkedin-1" />
-            <div class="help">How the server and Telegram messages identify it.</div>
-          </div>
-          <div class="field">
-            <label for="regUrl">Server URL</label>
-            <input id="regUrl" type="url" />
-          </div>
-        </div>
-        <div class="reg-row">
-          <button id="register" type="button" class="primary">Register</button>
-          <button id="forget" type="button" class="danger">Forget registration</button>
-          <span id="regStatus" class="reg-status" role="status"></span>
-        </div>
-        <div id="regDetail" class="help"></div>
-      </section>
 
       <form id="form" novalidate></form>
 

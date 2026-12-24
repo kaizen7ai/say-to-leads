@@ -1,4 +1,4 @@
-// Default job (Settings → Feed & job). Written for the analyzer model; mirrors jobs/linkedin-connect.md.
+// Default job (Settings → Leads & job). Written for the analyzer model; mirrors jobs/linkedin-connect.md.
 
 export const DEFAULT_JOB = `LinkedIn – send a connection request with a personal note on each feed page.
 
@@ -54,7 +54,6 @@ Pending already), or "error" (anything else that kept the invitation from being 
 5. In the note box (counter "0/300"), type the saved first message named in MESSAGE FOR THIS PAGE, with the
    person's first name after "Hi": every saved message starts with "Hi" on its own line; replace that line
    with "Hi <FirstName>," and keep the rest exactly as saved (same line breaks, use \\n in the text).
-   If the prompt has LEAD FOR THIS PAGE, take the first name from that name, not from the page.
    First name = first word of the profile name without emoji, titles or credentials
    ("Sr.Henrich Rahn" → "Henrich", "Dr. Anna-Maria Smith, PhD" → "Anna-Maria"). If unclear, use "Hi,".
    The whole note must be ≤ 300 characters; if it would not fit, use another saved message.

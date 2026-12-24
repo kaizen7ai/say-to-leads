@@ -12,7 +12,7 @@ notifications and messages, and reports to you on Telegram.
 │                 └ changed / new event / stale → ANALYZER      │
 │   actions → human input (bezier mouse, typos, think pauses)   │
 │   watchers: "(3)" title counters, web notifications, CSS sel. │
-│   telegram: notify + /pause /resume /stop /status /shot       │
+│   telegram: alerts + a report when all leads are done         │
 └───────────────┬───────────────────────────────────────────────┘
    analyzer.mode│
      bridge ────┴─► bridge/bridge.py ◄─► Claude Code (debug, now)
@@ -32,8 +32,8 @@ notifications and messages, and reports to you on Telegram.
      (`web-ext build` leaves out dotfiles, so a packaged build has no `.env` – enter values in Settings.)
 2. **Start the bridge** (debug mode): `python3 bridge/bridge.py` (Python 3.8+, no packages needed).
 3. Open the target website, click the extension icon → **Link this tab**.
-4. **Settings** (top right in the popup): under *Feed & job*, set *URLs come from* to URL list and enter the page
-   URLs (one per line), or register with the server under *Registration*. Set up Telegram (optional), then **Save changes**.
+4. **Settings** (top right in the popup): paste the profile links under *Leads & job* (one per line), choose the AI
+   under *Analyzer*, set up *Telegram* (optional), then **Save changes**.
 5. Press **Start**. Start opens no page and does no job on its own; while the screen is unchanged it
    only makes small humanized idle moves (mouse drift, a short scroll down and back). In Claude Code, tell Claude the job and ask it to *"run the debug
    loop"* (see `CLAUDE.md`). Claude looks at each screenshot and sends back actions. Its first `next`
@@ -47,8 +47,8 @@ notifications and messages, and reports to you on Telegram.
 - Typing: a speed "mood" (WPM range) per message, log-normal key intervals, longer pauses after
   spaces and punctuation, random hesitations, and neighbouring-key typos that get fixed.
 - Rhythm: a think pause before every action, a reading pause before acting, random idle
-  mouse wander, scrolling in short bursts, day schedule, a break between leads, and a limit on
-  actions per hour.
+  mouse wander, scrolling in short bursts, a break between leads, and limits on
+  connections per day and actions per hour.
 
 ## Low-end vs high-end PCs
 
@@ -100,7 +100,7 @@ it for free), and pick the Gemini model (`gemini-3.8-flash` by default; `gemini-
 Both keys can be saved at once – the mode picks which one is used. Gemini has no server-side refusal
 fallback; a blocked or cut-off answer stops the run with an extension error like any API error.
 
-- **Job:** Settings → Feed & job → **Job** is what the model does on every page. It comes pre-filled
+- **Job:** Settings → Leads & job → Advanced → **Job** is what the model does on every page. It comes pre-filled
   with the LinkedIn connect job (`jobs/linkedin-connect.md`). Clear the box to restore the default.
   The job goes into the system prompt and is cached, so it costs little after the first turn.
 - **First message:** the extension picks one saved first message at random for each page
@@ -115,8 +115,8 @@ fallback; a blocked or cut-off answer stops the run with an extension error like
 ## Telegram
 
 Create a bot with @BotFather, send it any message, and read your chat id from
-`https://api.telegram.org/bot<TOKEN>/getUpdates`. If you enable commands, the bot accepts
-`/status /pause /resume /stop /shot`, but only from that chat id.
+`https://api.telegram.org/bot<TOKEN>/getUpdates`. The extension only sends
+messages (alerts, and a report when all leads are done); it takes no commands.
 
 ## Known limits (template stage)
 

@@ -4,20 +4,13 @@ const show = (id, on) => $(id).classList.toggle('hidden', !on);
 let state = null;
 let actError = ''; // a refused button press; stays until the next press (state.error is the engine's own)
 
-const STATUS = { idle: 'Idle', running: 'Working', waiting_ai: 'Waiting for AI', paused: 'Paused', break: 'On break', watching: 'Watching' };
+const STATUS = { idle: 'Idle', running: 'Working', waiting_ai: 'Waiting for AI', paused: 'Paused', break: 'On break' };
 
-// Registration state, shown when it keeps the extension from getting leads.
-const SETUP = {
-  none: 'Register this extension with the server to receive leads.',
-  rejected: 'The server declined the registration. Register again.',
-  pending: 'Waiting for the server to approve this extension.',
-  registered: 'Registered. The server has not assigned a channel yet.',
-};
-// Why the schedule does not start anything by itself.
-const HOLD = {
-  stop: 'Stopped by you. The schedule waits until you press Start, or until tomorrow.',
-  error: 'Stopped by an error. Check it, then press Start.',
-  done: 'The URL list is finished. Press Start to run it again.',
+// Why a run is waiting (state.wait).
+const WAIT = {
+  hours: ['Outside your work hours', 'Goes on by itself when they start.'],
+  daily: ['Done for today', "Today's connections are sent. The run goes on tomorrow if the browser stays open."],
+  hourly: ['Taking a break', 'The hourly action limit is reached. Goes on by itself.'],
 };
 
 const clock = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -25,26 +18,21 @@ const clock = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minut
 // [headline, detail]: what is going on now, in one line, and what comes next.
 function describe() {
   const s = state.status;
-  const sc = state.sched?.on ? state.sched : null;
   const f = state.inRun ? state.feed : null;
-  const lead = !f ? (state.inRun ? 'Working on the linked tab' : '') : f.index < 0 ? 'Opening the first page' : `Page ${f.index + 1} of ${f.total}`;
-  const later = sc && sc.slot < 0 ? (sc.next ? `The next interval starts at ${sc.next}.` : 'Done for today.') : '';
+  const lead = !f ? 'Watching the linked tab' : f.index < 0 ? 'Opening the first lead' : `Lead ${f.index + 1} of ${f.total}`;
   switch (s) {
     case 'running':
-      return [lead, sc?.until ? `Working until ${sc.until}` : ''];
+      return [lead, ''];
     case 'waiting_ai':
       return [lead, `Waiting for the AI${state.aiWaitingSince ? ` · ${Math.round((Date.now() - state.aiWaitingSince) / 1000)} s` : ''}`];
     case 'paused':
-      return ['Paused', lead ? `${lead}. Press Resume to go on.` : 'Press Resume to go on.'];
-    case 'watching':
-      return ['Waiting for new leads', 'Starts by itself when the server sends some.'];
+      return ['Paused', `${lead}. Press Resume to go on.`];
     case 'break':
       if (state.breakUntil) return ['Break between leads', `Next lead at about ${clock(state.breakUntil)}`];
-      return later ? ['Outside the schedule', later] : ['Taking a break', 'Outside the work hours, or the hourly action limit is reached.'];
+      return WAIT[state.wait] || ['Taking a break', ''];
   }
-  if (!state.tabId) return ['Link a tab to begin', 'Open the page to work in, then press “Link this tab”.'];
-  if (sc?.hold && HOLD[sc.hold]) return ['Not running', HOLD[sc.hold]];
-  return ['Ready to start', later];
+  if (!state.tabId) return ['Link a tab to begin', 'Open LinkedIn, then press “Link this tab”.'];
+  return ['Ready to start', state.leads ? `${state.leads} lead${state.leads > 1 ? 's' : ''} in your list` : ''];
 }
 
 function render() {
@@ -53,7 +41,6 @@ function render() {
   const active = s !== 'idle';
   $('status').textContent = STATUS[s] || s;
   $('status').className = `pill ${s}`;
-  $('name').textContent = state.relay?.name || '';
   const [headline, detail] = describe();
   $('headline').textContent = headline;
   $('detail').textContent = detail;
@@ -72,36 +59,21 @@ function render() {
   show('pause', active && s !== 'paused');
   show('stop', active);
 
-  const sc = state.sched;
-  $('schedOn').checked = !!sc?.on;
-  $('schedNote').textContent = !sc
-    ? ''
-    : !sc.on
-      ? 'Off. Works whenever you press Start, with no daily limit.'
-      : sc.slot >= 0
-        ? `Current interval ends at ${sc.until}`
-        : sc.next
-          ? `Next interval at ${sc.next}`
-          : 'Done for today';
-  show('today', !!(sc?.on && sc.target));
-  if (sc?.on && sc.target) {
-    $('todayText').textContent = `${sc.sent} of ${sc.target}`;
-    $('todayBar').max = sc.target;
-    $('todayBar').value = Math.min(sc.sent, sc.target);
-  }
+  const { sent, limit } = state.today;
+  show('today', !!limit);
+  $('todayText').textContent = `${sent} of ${limit}`;
+  $('todayBar').max = limit || 1;
+  $('todayBar').value = Math.min(sent, limit);
 
   $('summary').textContent = state.lastSummary || '';
   show('summaryBox', !!state.lastSummary);
   const error = actError || state.error || '';
   $('error').textContent = error;
   show('error', !!error);
-  const setup = state.source === 'server' && SETUP[state.relay?.status];
-  $('setupText').textContent = setup || '';
-  show('setup', !!setup);
+  show('setup', !active && !state.leads);
 
   for (const k of ['cycles', 'analyses', 'actions', 'events']) $(k).textContent = state.stats[k];
   const bits = [];
-  if (state.source === 'server') bits.push(`${state.queued || 0} in queue`);
   if (state.stats.cost) bits.push(`about $${state.stats.cost.toFixed(2)} spent`);
   if (state.analyzer) bits.push(`AI: ${state.analyzer}`);
   if (state.driver) bits.push(`input: ${state.driver}`);
@@ -138,8 +110,7 @@ $('clear').onclick = () => {
   act('clearLogs');
 };
 $('settings').onclick = () => chrome.runtime.openOptionsPage();
-$('setupOpen').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('options/options.html#registration') });
-$('schedOn').onchange = (e) => act('setSchedule', { enabled: e.target.checked });
+$('setupOpen').onclick = () => chrome.tabs.create({ url: chrome.runtime.getURL('options/options.html#leads') });
 $('link').onclick = async () => {
   if (state?.tabId) return act('unlinkTab');
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });

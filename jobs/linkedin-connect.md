@@ -60,10 +60,6 @@ Do this on each page, then answer `next`.
 
 ## First name
 
-When the run works with server leads, the prompt has `LEAD FOR THIS PAGE: <name>` – take the first
-name from it instead of the page.
-
-
 Use the first word of the profile name, without emoji, credentials or titles
 ("Dr. Anna-Maria Smith, PhD" → "Anna-Maria"). If the name is unclear, use the
 message without a name ("Hi,") rather than guessing.

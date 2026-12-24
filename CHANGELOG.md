@@ -2,6 +2,23 @@
 
 The version is the one in `extension/manifest.json`. Each release is tagged `v<version>` on `master`.
 
+## 0.3.0 – 2026-12-25
+
+### Removed
+- Registration and the lead server. Leads come only from your own list in Settings → Leads & job, and results go only
+  to Telegram.
+- The day schedule. A run starts when you press Start.
+- The daily and weekly reports that depended on the schedule.
+
+### Added
+- A Telegram report when all leads are done: sent, already pending, failed.
+
+### Changed
+- "Most connections per day" moved to Human behaviour. It is now an exact number (it was ±2 at random) and an existing
+  value is kept. If the schedule was off, there is still no limit.
+- Start asks for at least one lead instead of running on an empty list.
+- The extension no longer needs the alarms permission.
+
 ## 0.2.0 – 2026-12-25
 
 ### Added

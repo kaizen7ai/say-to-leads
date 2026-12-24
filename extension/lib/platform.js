@@ -12,6 +12,6 @@ export const HAS_DEBUGGER = !!globalThis.chrome?.debugger;
 export const captureTabApi = typeof globalThis.browser?.tabs?.captureTab === 'function' ? globalThis.browser.tabs : null;
 
 // Host access to every site: needed to inject the content script, capture the tab, and reach the
-// bridge/relay. Chrome grants it at install; Firefox MV3 may leave it for the user to grant.
+// bridge. Chrome grants it at install; Firefox MV3 may leave it for the user to grant.
 export const ALL_SITES = { origins: ['<all_urls>'] };
 export const hasSiteAccess = () => chrome.permissions.contains(ALL_SITES).catch(() => true);

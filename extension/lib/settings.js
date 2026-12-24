@@ -5,12 +5,9 @@ import { ENV_KEYS, loadEnv } from './env.js';
 
 export const DEFAULTS = {
   task: {
-    // Pages to work through, one URL per line, opened in the linked tab in order. Start opens
+    // The leads: page URLs, one per line, opened in the linked tab in order. Start opens
     // nothing; each "next" action from the analyzer opens the following URL.
     feed: '',
-    // Where the URLs come from: 'server' = the relay server sends them (Settings → Registration),
-    // queued and worked through in arrival order; 'urls' = the list in `feed` below.
-    source: 'server',
     // What the analyzer should do on each page. Sent with every request (cached as part of the
     // system prompt in Claude API mode). In bridge mode Claude Code also follows jobs/*.md.
     job: DEFAULT_JOB,
@@ -63,24 +60,11 @@ export const DEFAULTS = {
     idleMoveChance: 0.15, // wander the mouse a bit while idle
     idleScrollChance: 0.05,
     maxActionsPerHour: 150,
-    workStart: '00:00', // local time window when work is allowed (used only while the day schedule is off)
+    dailySends: 30, // most connections sent per day; then the run waits for the next day. 0 = no limit
+    workStart: '00:00', // local time window when work is allowed (00:00–23:59 = any time)
     workEnd: '23:59',
     leadBreakMinMin: 5, // break between leads: after one lead is done, before the next one opens (minutes)
     leadBreakMaxMin: 12,
-  },
-  schedule: {
-    // Day schedule (lib/schedule.js): made when the extension wakes up on a new day or by the Schedule
-    // button; the extension works only inside its intervals and starts by itself at each one.
-    enabled: true,
-    dailySends: 30, // connections to send per day; each day's number is this ±2 at random. 0 = no limit
-    hoursMin: 5, // total work per day, picked at random
-    hoursMax: 6,
-    partsMin: 2, // number of intervals, picked at random
-    partsMax: 5,
-    gapMinMin: 20, // pause between intervals (shrinks when the day is too short)
-    gapMaxMin: 90,
-    dayStart: '08:00', // no interval starts earlier (waking up later starts from then)
-    dayEnd: '22:00', // the intervals aim to end by then; a late wake-up still gets its full hours
   },
   telegram: {
     enabled: false,
@@ -133,8 +117,20 @@ export async function baseSettings() {
   return base;
 }
 
+// Settings saved before 0.3.0 had a day schedule with the daily number of connections (none while it was off).
+function migrate(settings) {
+  if (!settings) return settings;
+  const { schedule, ...rest } = settings;
+  if (schedule && rest.human?.dailySends === undefined) {
+    const n = schedule.enabled === false ? 0 : schedule.dailySends;
+    if (n !== undefined) rest.human = { ...rest.human, dailySends: n };
+  }
+  if (rest.task) delete rest.task.source;
+  return rest;
+}
+
 export async function loadSettings() {
-  const { settings } = await chrome.storage.local.get('settings');
+  const settings = migrate((await chrome.storage.local.get('settings')).settings);
   const base = await baseSettings();
   const s = deepMerge(structuredClone(base), settings || {});
   if (!String(s.task.job || '').trim()) s.task.job = DEFAULT_JOB; // an emptied box means "use the default"
