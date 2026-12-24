@@ -1,46 +1,73 @@
+/* Shared by the popup and Settings. --primary fills buttons (white text on it); --link is for text. */
 :root {
-  --bg: #f6f7f9;
+  --bg: #f4f5f7;
   --card: #ffffff;
+  --field: #ffffff;
   --text: #1c1f24;
-  --muted: #6b7280;
-  --line: #e3e6ea;
+  --muted: #5b6370;
+  --line: #dfe3e8;
   --primary: #2563eb;
-  --danger: #dc2626;
-  --ok: #16a34a;
-  --warn: #d97706;
+  --link: #1d4ed8;
+  --danger: #b91c1c;
+  --ok: #15803d;
+  --warn: #a14a07;
   color-scheme: light dark;
 }
 @media (prefers-color-scheme: dark) {
   :root {
     --bg: #15171b;
     --card: #1e2126;
+    --field: #15171b;
     --text: #e6e8eb;
-    --muted: #9aa1ab;
-    --line: #2d3138;
-    --primary: #4f8cff;
-    --danger: #f05252;
+    --muted: #a3aab5;
+    --line: #333942;
+    --primary: #2f6ae0;
+    --link: #8ab4ff;
+    --danger: #f98080;
+    --ok: #4ade80;
+    --warn: #fbbf24;
   }
 }
 * { box-sizing: border-box; }
-body { margin: 0; font: 13px/1.4 system-ui, sans-serif; background: var(--bg); color: var(--text); }
+body { margin: 0; font: 13px/1.45 system-ui, sans-serif; background: var(--bg); color: var(--text); }
 button {
   font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--text);
-  border-radius: 6px; padding: 6px 10px; cursor: pointer;
+  border-radius: 6px; padding: 6px 12px; cursor: pointer;
 }
-button:disabled { opacity: 0.4; cursor: default; }
-button.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+button:hover:not(:disabled) { border-color: var(--muted); }
+button:disabled { opacity: 0.45; cursor: default; }
+button.primary { background: var(--primary); border-color: var(--primary); color: #fff; font-weight: 600; }
+button.primary:hover:not(:disabled) { filter: brightness(1.1); border-color: var(--primary); }
 button.danger { color: var(--danger); }
-button.link { border: 0; background: none; color: var(--primary); padding: 2px 4px; }
+button.link { border: 0; background: none; color: var(--link); padding: 2px 4px; }
+button.link:hover:not(:disabled) { text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 input, select, textarea {
-  font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
-  border-radius: 6px; padding: 5px 8px; width: 100%;
+  font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px 8px; width: 100%;
 }
+input[aria-invalid="true"] { border-color: var(--danger); }
 textarea { resize: vertical; }
-.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px; margin: 8px 0; }
+
+/* On/off switch: a real checkbox, so the keyboard and screen readers work as usual. */
+input[type="checkbox"] {
+  appearance: none; flex: none; width: 32px; height: 18px; margin: 0; padding: 0; border-radius: 99px;
+  background: var(--muted); border: 0; position: relative; cursor: pointer; transition: background 0.15s;
+}
+input[type="checkbox"]::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+  background: #fff; transition: transform 0.15s;
+}
+input[type="checkbox"]:checked { background: var(--primary); }
+input[type="checkbox"]:checked::after { transform: translateX(14px); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+@media (forced-colors: active) { input[type="checkbox"] { appearance: auto; } }
+
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
 .row { display: flex; gap: 8px; align-items: center; }
 .grow { flex: 1; min-width: 0; }
-.label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); }
 .muted { color: var(--muted); }
-.small { font-size: 11px; }
+.small { font-size: 12px; }
 .hidden { display: none !important; }
 .ellipsis { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+summary { cursor: pointer; }
