@@ -1,24 +1,22 @@
 # Say To Leads – Human Flow (template)
 
 A Chrome extension that works one website tab the way a person would: it looks at the screen,
-decides what to do, then moves the mouse, clicks, and types with human timing. It notices new
-notifications and messages, and reports to you on Telegram.
+decides what to do, then moves the mouse, clicks, and types with human timing. It checks the
+LinkedIn inbox during a run and reports to you on Telegram.
 
 ```
 ┌─ Chrome extension ────────────────────────────────────────────┐
 │ popup: Link tab · Start · Pause · Resume · Stop · live log    │
 │ engine loop:                                                  │
 │   screenshot → tiny-thumbnail diff ─ unchanged → idle/fidget  │
-│                 └ changed / new event / stale → ANALYZER      │
+│                 └ changed / stale → ANALYZER                  │
 │   actions → human input (bezier mouse, typos, think pauses)   │
-│   watchers: "(3)" title counters, web notifications, CSS sel. │
 │   telegram: alerts + a report when all leads are done         │
 └───────────────┬───────────────────────────────────────────────┘
    analyzer.mode│
      bridge ────┴─► bridge/bridge.py ◄─► Claude Code (debug, now)
      anthropic ───► Claude API with your key (production, later)
      gemini ──────► Gemini API with a Google AI Studio key (production)
-     none ────────► watch & notify only
 ```
 
 ## Setup
@@ -52,7 +50,7 @@ notifications and messages, and reports to you on Telegram.
 
 ## Low-end vs high-end PCs
 
-`Settings → Performance profile` (auto-detected by default; 4 threads or ≤4 GB RAM → *low*):
+`Settings → Human behaviour → Advanced → Performance profile` (auto-detected by default; 4 threads or ≤4 GB RAM → *low*):
 
 | | low (e.g. i5-3xxx, 4 GB) | high |
 |---|---|---|
@@ -61,9 +59,9 @@ notifications and messages, and reports to you on Telegram.
 | mouse events per move | ≤24 | ≤80 |
 | minimum loop interval | 6 s | 2 s |
 
-The AI step only runs when the screen changes, a page event arrives, or *Force analysis every*
+The AI step only runs when the screen changes or *Force analysis every*
 has passed, so the machine stays idle most of the time. There is no bundler or framework and no
-background polling, apart from a 2 s title/selector check inside the page.
+background polling.
 
 ## Input drivers
 
@@ -120,8 +118,6 @@ messages (alerts, and a report when all leads are done); it takes no commands.
 
 ## Known limits (template stage)
 
-- Web notifications are caught only after Start, when the hook is injected. Title counters and
-  selectors work at any time.
 - Only the top frame is driven. Content inside iframes needs coordinates (debugger driver, Chrome only) rather than selectors.
 - If the MV3 service worker restarts (rare while running, because of keep-alive), the run
   stops and you press Start again.

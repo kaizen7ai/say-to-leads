@@ -2,6 +2,15 @@
 
 The version is the one in `extension/manifest.json`. Each release is tagged `v<version>` on `master`.
 
+## 0.4.0 – 2026-12-25
+
+### Removed
+- Watchers: the extension no longer reacts to the tab title, web notifications or CSS selectors. The Inbox monitor stays.
+- The AI mode "None", which only watched.
+
+### Changed
+- The Input & performance options moved to Human behaviour → Advanced.
+
 ## 0.3.0 – 2026-12-25
 
 ### Removed

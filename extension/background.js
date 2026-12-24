@@ -22,7 +22,7 @@ const state = {
   profile: null,
   driver: null,
   analyzer: null,
-  stats: { cycles: 0, analyses: 0, actions: 0, events: 0, cost: 0 },
+  stats: { cycles: 0, analyses: 0, actions: 0, cost: 0 },
   lastSummary: '',
   breakUntil: null, // end of the break between leads, while it lasts
   aiWaitingSince: null,
@@ -73,15 +73,15 @@ async function refreshInfo() {
 
 // ---------- messaging ----------
 
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || msg.stl || msg.type === 'log' || msg.type === 'state') return;
-  handle(msg, sender)
+  handle(msg)
     .then((r) => sendResponse({ ok: true, ...r }))
     .catch((e) => sendResponse({ ok: false, error: e.message }));
   return true;
 });
 
-async function handle(msg, sender) {
+async function handle(msg) {
   await ready;
   switch (msg.type) {
     case 'getState':
@@ -140,9 +140,6 @@ async function handle(msg, sender) {
       const s = await loadSettings();
       return { health: await bridgeHealth(msg.url || s.analyzer.bridgeUrl) };
     }
-    case 'page-event':
-      if (sender.tab?.id === state.tabId && run) onPageEvent(msg.event);
-      return {};
   }
   throw new Error(`unknown message ${msg.type}`);
 }
@@ -207,7 +204,6 @@ async function start() {
     feedIndex: -1, // nothing opened yet; the first "next" opens feed[0]
     nextPage: false, // set by the "next" action, handled at the end of the cycle
     pick: pickMessage(settings), // saved first message to use on the current page (random per page)
-    events: [],
     history: [],
     lastThumb: null,
     lastAnalysisAt: 0,
@@ -223,7 +219,7 @@ async function start() {
     analyzer: settings.analyzer.mode,
     error: null,
     lastSummary: '',
-    stats: { cycles: 0, analyses: 0, actions: 0, events: 0, cost: 0 },
+    stats: { cycles: 0, analyses: 0, actions: 0, cost: 0 },
     feed: feed.length ? { index: -1, total: feed.length, url: feed[0] } : null,
   });
   state.inRun = true;
@@ -426,7 +422,7 @@ async function openFeedPage(i) {
   log.info(`Feed ${i + 1}/${total}: ${feed[i]}`);
   await navigate(state.tabId, feed[i]);
   // Fresh page, fresh short-term memory; analyze it right away.
-  Object.assign(run, { history: [], lastActions: [], lastThumb: null, lastAnalysisAt: 0, events: [], pick: pickMessage(run.settings) });
+  Object.assign(run, { history: [], lastActions: [], lastThumb: null, lastAnalysisAt: 0, pick: pickMessage(run.settings) });
   publish();
 }
 
@@ -439,7 +435,7 @@ chrome.storage.onChanged.addListener((ch, area) => {
 });
 
 // Saved Settings reach a running run at its next cycle (and on Resume), in every
-// analyzer mode: job, messages, send mode, analyzer mode and model, human timing, Telegram, watchers…
+// analyzer mode: job, messages, send mode, analyzer mode and model, human timing, Telegram…
 // Only the lead list, the input driver and the hardware profile stay as they were at Start.
 let settingsChanged = false;
 async function reloadRunSettings() {
@@ -524,7 +520,7 @@ async function loop() {
     ctl.set('running');
     publish();
     const base = delay ?? humanBetween(h.loopMinSec, h.loopMaxSec) * 1000;
-    await ctl.sleep(Math.max(profile.minLoopSec * 1000, base * rnd(0.85, 1.2)), { wakeable: true });
+    await ctl.sleep(Math.max(profile.minLoopSec * 1000, base * rnd(0.85, 1.2)));
   }
 }
 
@@ -532,17 +528,7 @@ async function ensureContent(tabId, settings) {
   const pong = await sendToTab(tabId, { cmd: 'ping' }).catch(() => null);
   if (pong?.ok) return;
   await chrome.scripting.executeScript({ target: { tabId }, files: ['content/content.js'] });
-  await chrome.scripting.executeScript({ target: { tabId }, files: ['content/content-main.js'], world: 'MAIN' });
-  const w = settings.watch;
-  await sendToTab(tabId, {
-    cmd: 'configure',
-    cfg: {
-      titleBadge: w.titleBadge,
-      notificationApi: w.notificationApi,
-      selectors: w.selectors.split('\n').map((s) => s.trim()).filter(Boolean),
-      showCursor: settings.input.showCursor,
-    },
-  });
+  await sendToTab(tabId, { cmd: 'configure', cfg: { showCursor: settings.input.showCursor } });
   log.debug('Content scripts injected');
 }
 
@@ -576,12 +562,11 @@ async function cycle() {
 
   const diff = diffThumbs(run.lastThumb, shot.thumb);
   run.lastThumb = shot.thumb;
-  const events = run.events.splice(0);
   const stale = Date.now() - run.lastAnalysisAt > settings.task.forceAnalyzeEverySec * 1000;
   const inbox = await inboxDue(settings);
-  log.debug(`cycle ${state.stats.cycles}: diff=${Number.isFinite(diff) ? diff.toFixed(1) : '∞'} events=${events.length} stale=${stale} inbox=${!!inbox}`);
+  log.debug(`cycle ${state.stats.cycles}: diff=${Number.isFinite(diff) ? diff.toFixed(1) : '∞'} stale=${stale} inbox=${!!inbox}`);
 
-  if (diff < settings.task.changeThreshold && !events.length && !stale && !inbox) {
+  if (diff < settings.task.changeThreshold && !stale && !inbox) {
     await idleBehavior();
     return null;
   }
@@ -600,7 +585,6 @@ async function cycle() {
     sendMode: settings.messages.sendMode,
     inbox,
     page: { url: vp.url, title: vp.title, viewport: { w: vp.w, h: vp.h } },
-    events,
     history: run.history.slice(-settings.task.historyLength),
     lastActions: run.lastActions,
     image: { mime: 'image/jpeg', width: shot.width, height: shot.height, base64: await blobToBase64(shot.blob) },
@@ -616,7 +600,6 @@ async function cycle() {
   try {
     result = await analyze(req, settings, ctl.signal);
   } catch (e) {
-    run.events.unshift(...events); // don't lose events on a failed analysis
     if (mirror && !ctl.stopped) mirrorTurn(settings, { ...req, model, prompt: buildUserText(req), error: e.message });
     throw e;
   }
@@ -961,15 +944,4 @@ async function executeActions(actions, vp, shot) {
     if (run.nextPage) break; // the page is done; anything after "next" is skipped
   }
   return report;
-}
-
-// ---------- events & remote control ----------
-
-async function onPageEvent(ev) {
-  state.stats.events++;
-  run.events.push(ev);
-  if (run.events.length > 20) run.events.shift();
-  log.info(`🔔 ${ev.kind}: ${ev.text}`);
-  ctl.wake(); // look at the screen now instead of waiting out the idle delay
-  publish();
 }

@@ -2,16 +2,13 @@
 //  - bridge:    debug mode. POSTs to the local bridge; Claude Code reads the request and answers.
 //  - anthropic: production. Calls the Claude Messages API directly with an API key.
 //  - gemini:    production. Calls the Gemini API (generateContent) directly with a Google AI Studio key.
-//  - none:      watch-only (notifications → Telegram), no AI.
+//  - none:      no AI: the run only looks and does nothing (testing; not offered in Settings).
 // Both API modes get the same system text, per-turn text, screenshot and JSON schema, so a run behaves
 // the same whichever model answers.
 
 import { RESULT_SCHEMA, SYSTEM_PROMPT, sanitizeResult } from './schema.js';
 
 export function buildUserText(req) {
-  const ev = req.events.length
-    ? req.events.map((e) => `- [${e.kind}] ${e.text}`).join('\n')
-    : '(none)';
   const hist = req.history.length
     ? req.history.map((h) => `- ${new Date(h.t).toLocaleTimeString()} ${h.summary} → ${h.actions.join(', ') || 'no actions'}`).join('\n')
     : '(none)';
@@ -41,7 +38,7 @@ export function buildUserText(req) {
 Previous top: ${ib.lastTop ? `"${ib.lastTop}" (${new Date(ib.lastAt).toLocaleString()})` : '(none – first check, accepted = [])'}.
 Conversations listed above the previous top that are NOT unread are people who accepted the invitation
 (put them in accepted). If the panel is collapsed, click its header to open it and leave "inbox" out this turn.`;
-  return `FEED: ${feed}${first}${pick}\n\nSEND MODE: ${send}${inbox}\n\nPAGE: ${req.page.title}\nURL: ${req.page.url}\nLOCAL TIME: ${new Date(req.created).toString()}\n\nNEW PAGE EVENTS:\n${ev}\n\nRESULT OF YOUR LAST ACTIONS:\n${last}\n\nRECENT HISTORY:\n${hist}`;
+  return `FEED: ${feed}${first}${pick}\n\nSEND MODE: ${send}${inbox}\n\nPAGE: ${req.page.title}\nURL: ${req.page.url}\nLOCAL TIME: ${new Date(req.created).toString()}\n\nRESULT OF YOUR LAST ACTIONS:\n${last}\n\nRECENT HISTORY:\n${hist}`;
 }
 
 // The job is fixed for a run, so it belongs with the system prompt (cacheable), not the per-turn text.

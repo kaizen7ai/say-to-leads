@@ -136,5 +136,5 @@ model-facing form, in `lib/job-default.js` (the Settings default). In the debug 
 - `extension/background.js` – engine: loop, change detection, limits/breaks, Telegram messages.
 - `extension/lib/` – `human.js` (timing, mouse paths, typing/typos), `input.js` (CDP vs DOM backends +
   humanizing layer), `capture.js`, `analyzer.js`, `schema.js`, `telegram.js`, `settings.js`, `profiles.js`.
-- `extension/content/` – page-side watchers (title counter, selectors, web notifications), DOM driver, debug cursor.
+- `extension/content/` – the page side: finds LinkedIn's buttons, DOM driver, debug cursor.
 - When changing the action schema, update `schema.js`, `bridge/cli.py` (`ACTION_TYPES`) and this file together.

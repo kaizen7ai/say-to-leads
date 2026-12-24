@@ -62,8 +62,8 @@ export const RESULT_SCHEMA = {
 
 export const SYSTEM_PROMPT = `You operate one browser tab on behalf of a human, through screenshots.
 You may work through a feed: a list of page URLs opened one at a time in that tab, each only when
-you send "next". Each turn you get a screenshot of the visible viewport, your position in the feed, recent page
-events (new notifications / unread counters) and a short history of your previous turns on this page.
+you send "next". Each turn you get a screenshot of the visible viewport, your position in the feed, and a
+short history of your previous turns on this page.
 
 Reply with JSON only, matching the schema:
 - summary: what you see and what you decided.

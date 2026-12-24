@@ -1,68 +1,11 @@
 // Isolated-world content script, injected on Start into the linked tab.
-// Jobs: report viewport/selector geometry, watch for new notifications/messages,
+// Jobs: report viewport/selector geometry, find LinkedIn's buttons,
 // execute DOM-driver input, draw the debug cursor.
 (() => {
-  // A copy left over from before an extension reload is cut off from the extension but still holds
-  // its timer; replace it rather than keeping it (the old guard kept the dead copy).
+  // A copy left over from before an extension reload is cut off from the extension ; replace it.
   window.__stlTeardown?.();
 
-  let cfg = { titleBadge: true, notificationApi: true, selectors: [], showCursor: false };
-
-  // ---------- event watching ----------
-
-  // After an extension reload this copy is cut off: sendMessage then throws "Extension context invalidated"
-  // synchronously (not a rejected promise), so .catch alone missed it. The dead copy stops itself.
-  const alive = () => {
-    try {
-      return !!chrome.runtime?.id;
-    } catch {
-      return false;
-    }
-  };
-  const emit = (kind, text) => {
-    if (!alive()) return teardown();
-    try {
-      chrome.runtime
-        .sendMessage({ type: 'page-event', event: { kind, text: String(text).slice(0, 300), t: Date.now(), url: location.href } })
-        .catch(() => {});
-    } catch {
-      teardown();
-    }
-  };
-
-  const titleCount = (t) => {
-    const m = String(t).match(/\((\d+)\+?\)/);
-    return m ? Number(m[1]) : 0;
-  };
-  let lastTitle = titleCount(document.title);
-  const selCounts = new Map();
-
-  function watchTick() {
-    if (!alive()) return teardown();
-    if (cfg.titleBadge) {
-      const n = titleCount(document.title);
-      if (n > lastTitle) emit('title', document.title);
-      lastTitle = n;
-    }
-    for (const sel of cfg.selectors) {
-      let els;
-      try {
-        els = document.querySelectorAll(sel);
-      } catch {
-        continue;
-      }
-      const prev = selCounts.has(sel) ? selCounts.get(sel) : els.length;
-      if (els.length > prev) emit('selector', `${sel}: ${(els[els.length - 1].innerText || '').trim()}`);
-      selCounts.set(sel, els.length);
-    }
-  }
-  const watchTimer = setInterval(watchTick, 2000); // polling is cheaper than a page-wide MutationObserver on old CPUs
-
-  // Forwarded from content-main.js (page world), which wraps window.Notification.
-  window.addEventListener('message', (e) => {
-    if (e.source !== window || !e.data || e.data.__stl !== true) return;
-    if (cfg.notificationApi && e.data.kind === 'notification') emit('notification', `${e.data.title}${e.data.body ? ' — ' + e.data.body : ''}`);
-  });
+  let cfg = { showCursor: false };
 
   // ---------- debug cursor ----------
 
@@ -541,7 +484,6 @@
 
   // This copy's own teardown (window.__stlTeardown may already be a newer copy's, so a dead copy never calls it).
   function teardown() {
-    clearInterval(watchTimer);
     dot?.remove();
     try {
       chrome.runtime.onMessage.removeListener(onMessage);

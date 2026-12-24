@@ -66,21 +66,11 @@ export class RunControl {
     }
   }
 
-  // Ends the current wakeable sleep early (e.g. a new message was detected).
-  wake() {
-    this._wake = true;
-  }
-
   // Sleeps `ms` of *active* time: pausing freezes the countdown.
-  async sleep(ms, { wakeable = false } = {}) {
+  async sleep(ms) {
     let remaining = Math.max(0, ms);
-    if (wakeable) this._wake = false;
     while (remaining > 0) {
       await this.checkpoint();
-      if (wakeable && this._wake) {
-        this._wake = false;
-        break;
-      }
       const step = Math.min(remaining, 250);
       await new Promise((r) => setTimeout(r, step));
       remaining -= step;

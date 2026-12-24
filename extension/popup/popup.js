@@ -19,7 +19,7 @@ const clock = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minut
 function describe() {
   const s = state.status;
   const f = state.inRun ? state.feed : null;
-  const lead = !f ? 'Watching the linked tab' : f.index < 0 ? 'Opening the first lead' : `Lead ${f.index + 1} of ${f.total}`;
+  const lead = !f ? 'Working on the linked tab' : f.index < 0 ? 'Opening the first lead' : `Lead ${f.index + 1} of ${f.total}`;
   switch (s) {
     case 'running':
       return [lead, ''];
@@ -72,7 +72,7 @@ function render() {
   show('error', !!error);
   show('setup', !active && !state.leads);
 
-  for (const k of ['cycles', 'analyses', 'actions', 'events']) $(k).textContent = state.stats[k];
+  for (const k of ['cycles', 'analyses', 'actions']) $(k).textContent = state.stats[k];
   const bits = [];
   if (state.stats.cost) bits.push(`about $${state.stats.cost.toFixed(2)} spent`);
   if (state.analyzer) bits.push(`AI: ${state.analyzer}`);

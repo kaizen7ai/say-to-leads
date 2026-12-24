@@ -131,8 +131,7 @@ class Handler(BaseHTTPRequestHandler):
             tmp = INBOX / f"{rid}.json.tmp"
             tmp.write_text(json.dumps(req, indent=2, ensure_ascii=False), encoding="utf-8")
             tmp.replace(INBOX / f"{rid}.json")  # json last: a visible .json means the pair is complete
-        events = len(req.get("events") or [])
-        log(f"NEW {rid} · {req.get('page', {}).get('title', '')[:60]} · events={events}")
+        log(f"NEW {rid} · {req.get('page', {}).get('title', '')[:60]}")
 
         timeout = min(float(req.get("timeoutSec") or 900), 3600)
         deadline = time.time() + timeout

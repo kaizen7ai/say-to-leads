@@ -31,7 +31,7 @@ export const DEFAULTS = {
     inboxEveryMin: 60,
   },
   analyzer: {
-    mode: 'bridge', // 'bridge' (debug, Claude Code) | 'anthropic' (Claude API key) | 'gemini' (Gemini API key) | 'none' (watch-only)
+    mode: 'bridge', // 'bridge' (debug, Claude Code) | 'anthropic' (Claude API key) | 'gemini' (Gemini API key) | 'none' (no AI, for testing)
     bridgeUrl: 'http://127.0.0.1:8765',
     bridgeTimeoutSec: 900,
     apiKey: '', // Claude API key (saved only by Save key)
@@ -80,11 +80,6 @@ export const DEFAULTS = {
       extensionError: true, // the extension itself failed (crash, API/bridge error, failed action, debugger)
     },
   },
-  watch: {
-    titleBadge: true, // "(3) Inbox" style unread counters in the tab title
-    notificationApi: true, // page calls to new Notification(...)
-    selectors: '', // newline-separated CSS selectors of badges/new-message markers
-  },
   debug: {
     verbose: true,
   },
@@ -117,10 +112,11 @@ export async function baseSettings() {
   return base;
 }
 
-// Settings saved before 0.3.0 had a day schedule with the daily number of connections (none while it was off).
+// Settings saved before 0.4.0 had page watchers (dropped). Before 0.3.0 the day schedule held
+// the daily number of connections (none while it was off).
 function migrate(settings) {
   if (!settings) return settings;
-  const { schedule, ...rest } = settings;
+  const { schedule, watch, ...rest } = settings;
   if (schedule && rest.human?.dailySends === undefined) {
     const n = schedule.enabled === false ? 0 : schedule.dailySends;
     if (n !== undefined) rest.human = { ...rest.human, dailySends: n };

@@ -30,7 +30,7 @@ const SECTIONS = [
     ['messages.first', 'Saved messages', 'list', { wide: true, addLabel: 'Add message', help: 'Start each message with “Hi” on its own line. The AI adds the person\'s first name there, so leave some room below LinkedIn\'s 300 characters.' }],
   ] },
   { id: 'analyzer', group: 'Setup', title: 'Analyzer', intro: 'The AI that looks at each screenshot and decides what to do.', fields: [
-    ['analyzer.mode', 'Mode', 'select', { wide: true, options: [['bridge', 'Bridge: debug with Claude Code'], ['anthropic', 'Claude API: needs an API key'], ['gemini', 'Gemini API: needs a Google AI Studio key'], ['none', 'None: only watch and notify']] }],
+    ['analyzer.mode', 'Mode', 'select', { wide: true, options: [['bridge', 'Bridge: debug with Claude Code'], ['anthropic', 'Claude API: needs an API key'], ['gemini', 'Gemini API: needs a Google AI Studio key']] }],
     ['analyzer.apiKey', 'Claude API key', 'apikey', { provider: 'anthropic', when: (v) => v('analyzer.mode') === 'anthropic' }],
     ['analyzer.model', 'Model', 'select', {
       wide: true,
@@ -66,7 +66,7 @@ const SECTIONS = [
     ['analyzer.bridgeTimeoutSec', 'Wait for an answer up to', 'number', { min: 10, max: 3600, unit: 'seconds', when: (v) => v('analyzer.mode') === 'bridge' }],
     ['testBridge', 'Test bridge', 'test', { when: (v) => v('analyzer.mode') === 'bridge' }],
   ] },
-  { id: 'human', group: 'Behaviour', title: 'Human behaviour', reset: 'human', intro: 'Pacing. Each value is picked at random between the two numbers.', fields: [
+  { id: 'human', group: 'Behaviour', title: 'Human behaviour', reset: true, intro: 'Limits and pacing. Where there are two numbers, each value is picked at random between them.', fields: [
     ['human.dailySends', 'Most connections per day', 'number', { int: true, unit: 'connections', help: 'The run then waits until tomorrow. 0 means no limit.' }],
     ['human.leadBreakMinMin', 'Break between leads', 'range', { to: 'human.leadBreakMaxMin', step: 0.5, unit: 'minutes' }],
     ['human.maxActionsPerHour', 'Most actions per hour', 'number', { min: 1, int: true, unit: 'actions', help: 'The run waits once this is reached.' }],
@@ -78,6 +78,15 @@ const SECTIONS = [
     ['human.workEnd', 'Work only until', 'time', { adv: true }],
     ['human.idleMoveChance', 'Idle mouse movement chance', 'number', { adv: true, max: 1, step: 0.01, unit: '0–1' }],
     ['human.idleScrollChance', 'Idle scroll chance', 'number', { adv: true, max: 1, step: 0.01, unit: '0–1' }],
+    ['input.driver', 'Input driver', 'select', {
+      adv: true,
+      wide: true,
+      options: [['debugger', 'Debugger: most reliable, shows a browser banner'], ['dom', 'DOM events: no banner, less compatible']],
+      help: HAS_DEBUGGER ? 'A change applies at the next Start.' : 'This browser (Firefox) has no debugger API, so DOM events are always used.',
+    }],
+    ['performance.profile', 'Performance profile', 'select', { adv: true, wide: true, options: [['auto', 'Detect automatically'], ['low', 'Low-end PC'], ['high', 'High-end PC']], help: '…' }],
+    ['input.showCursor', 'Show a dot where the extension\'s mouse is', 'check', { adv: true }],
+    ['debug.verbose', 'Detailed log', 'check', { adv: true }],
   ] },
   { id: 'telegram', group: 'Notifications', title: 'Telegram', intro: 'Get alerts, and a report when all leads are done, in a Telegram chat.', fields: [
     ['telegram.enabled', 'Send Telegram messages', 'check'],
@@ -92,21 +101,6 @@ const SECTIONS = [
   ] },
   { id: 'inbox', group: 'Notifications', title: 'Inbox monitor', intro: 'During a run, the AI also checks LinkedIn\'s Messaging panel for new messages and accepted invitations.', fields: [
     ['monitor.inboxEveryMin', 'Check every', 'number', { wide: true, unit: 'minutes', help: '0 turns it off. Not checked while paused.' }],
-  ] },
-  { id: 'watchers', group: 'Advanced', title: 'Watchers', intro: 'Signs on the page that make the AI look right away.', fields: [
-    ['watch.titleBadge', 'Unread counter in the tab title, like “(3)”', 'check'],
-    ['watch.notificationApi', 'Web notifications', 'check'],
-    ['watch.selectors', 'CSS selectors of new-message markers', 'textarea', { wide: true, rows: 3, help: 'One per line. A new matching element counts as an event.' }],
-  ] },
-  { id: 'input', group: 'Advanced', title: 'Input & performance', intro: '', fields: [
-    ['input.driver', 'Input driver', 'select', {
-      wide: true,
-      options: [['debugger', 'Debugger: most reliable, shows a browser banner'], ['dom', 'DOM events: no banner, less compatible']],
-      help: HAS_DEBUGGER ? 'A change applies at the next Start.' : 'This browser (Firefox) has no debugger API, so DOM events are always used.',
-    }],
-    ['performance.profile', 'Performance profile', 'select', { wide: true, options: [['auto', 'Detect automatically'], ['low', 'Low-end PC'], ['high', 'High-end PC']], help: 'A change applies at the next Start.' }],
-    ['input.showCursor', 'Show a dot where the extension\'s mouse is', 'check'],
-    ['debug.verbose', 'Detailed log', 'check'],
   ] },
 ];
 
@@ -228,13 +222,12 @@ function build() {
       const btn = make('button', '', 'Use defaults');
       btn.type = 'button';
       btn.onclick = async () => {
-        fill(await baseSettings(), `${s.reset}.`);
+        fill(await baseSettings(), s.id);
         formChanged();
       };
       head.append(btn);
     }
     const intro = make('p', 'intro', s.intro);
-    intro.id = `intro-${s.id}`;
     const grid = make('div', 'grid');
     const adv = make('details', 'adv');
     const advGrid = make('div', 'grid');
@@ -485,9 +478,10 @@ function renumber(list) {
   });
 }
 
-function fill(s, prefix = '') {
+// Puts settings into the form (one section only, if given).
+function fill(s, section = null) {
   for (const el of inputsOf()) {
-    if (!el.dataset.path.startsWith(prefix)) continue;
+    if (section && !el.closest(`#pane-${section}`)) continue;
     const v = get(s, el.dataset.path);
     if (el.dataset.kind === 'list') {
       el.textContent = '';
@@ -524,7 +518,7 @@ markSaved();
 wireKey();
 renderKey();
 const hw = detectHardware();
-document.getElementById('intro-input').textContent = `This PC: ${hw.cores} threads, ${hw.memoryGb != null ? `about ${hw.memoryGb} GB RAM` : 'RAM unknown'}. Automatic detection picks the “${resolveProfile('auto').name}” profile.`;
+document.getElementById('performance.profile').closest('.field').querySelector('.help').textContent = `This PC: ${hw.cores} threads, ${hw.memoryGb != null ? `about ${hw.memoryGb} GB RAM` : 'RAM unknown'}. Automatic detection picks the “${resolveProfile('auto').name}” profile. A change applies at the next Start.`;
 
 // Site access (Firefox MV3 may not grant host permissions at install). The request must be the first
 // thing the click does – Firefox refuses permissions.request after an await.
