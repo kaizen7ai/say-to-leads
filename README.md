@@ -80,7 +80,7 @@ Firefox has no `debugger` API, so there it always runs with the **DOM** driver w
 - The invitation modal (add_note / note / send_invite) is found by the content script, which opens closed
   shadow roots through Firefox's `openOrClosedShadowRoot`. Same-origin iframes are not searched there.
 - Box clicks are still checked before clicking (`labelAt` in the content script), so a guessed box is
-  refused on "Send without a note" / "Save in Sales Navigator" as in Chrome.
+  refused on "Send without a note" (unless notes are off and Send mode is Full auto) / "Save in Sales Navigator" as in Chrome.
 - The background is an event page instead of a service worker; the same keep-alive pings hold it during a run.
 
 ## Going to production (API key)
@@ -102,7 +102,8 @@ fallback; a blocked or cut-off answer stops the run with an extension error like
   with the LinkedIn connect job (`jobs/linkedin-connect.md`). Clear the box to restore the default.
   The job goes into the system prompt and is cached, so it costs little after the first turn.
 - **First message:** the extension picks one saved first message at random for each page
-  (`MESSAGE FOR THIS PAGE` in the prompt). The model only fills in the name.
+  (`MESSAGE FOR THIS PAGE` in the prompt). The model only fills in the name. To send requests without a note, turn off
+  **Add a note to connection requests** in Settings → First messages.
 - **Cost:** the popup shows a running estimate (≈$ spent). On Opus 5.5 at 1/2 screenshot size, one
   turn is roughly 1–2 cents. A profile takes about 6–8 turns: browse, Connect, Add a note, type,
   review, next.

@@ -34,6 +34,8 @@ failed). A new Start begins at the top of the list again. The prompt's `FEED:` l
 Settings → First messages holds saved openers (`messages.first`); they appear in the prompt under
 `SAVED FIRST MESSAGES` and are used only when the job asks for one. `SEND MODE` (`messages.sendMode`)
 says whether to click Send (`auto`) or type, notify and pause for the human (`review`).
+With `messages.addNote` off the prompt has no saved messages and says `NOTES: off`: use `send_without_note` (`auto`) or
+notify + pause (`review`). The engine refuses `send_without_note` and box clicks on that button in every other case.
 
 ## Limits
 
@@ -97,7 +99,7 @@ model-facing form, in `lib/job-default.js` (the Settings default). In the debug 
   back to top – with no screenshots; optional `sec`), connect (LinkedIn profile: the extension finds
   the header's Connect, or More → Connect, in the DOM and clicks it; the result note comes back in the next
   prompt), add_note / note (`text`) / send_invite (LinkedIn invitation modal, found in the DOM: Add a note –
-  never "Send without a note" –, type into the note box with a character-count report, click Send), wait (`ms`), notify (Telegram, `photo`; `alert: "weekly_limit" | "linkedin_error"` marks an
+  never "Send without a note" –, type into the note box with a character-count report, click Send), send_without_note (same modal, only with notes off and `auto`), wait (`ms`), notify (Telegram, `photo`; `alert: "weekly_limit" | "linkedin_error"` marks an
   error alarm – the extension sends it if enabled and stops the run), next (page done → next feed
   URL; later actions are skipped; `outcome: sent | pending | error` counts toward the weekly summary that
   goes to Telegram when the weekly limit stops the run, then resets), pause, stop.

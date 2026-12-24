@@ -2,6 +2,12 @@
 
 The version is the one in `extension/manifest.json`. Each release is tagged `v<version>` on `master`.
 
+## 0.5.0 – 2026-12-25
+
+### Added
+- Connection requests can be sent without a note: turn off "Add a note to connection requests" in Settings → First
+  messages. Saved messages are kept. Review mode still pauses so you click Send yourself.
+
 ## 0.4.0 – 2026-12-25
 
 ### Removed

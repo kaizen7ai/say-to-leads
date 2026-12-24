@@ -24,7 +24,7 @@ INBOX, OUTBOX, MIRROR = DATA / "inbox", DATA / "outbox", DATA / "mirror"
 
 # Keep in sync with extension/lib/schema.js
 ALERT_KINDS = ["weekly_limit", "linkedin_error"]
-ACTION_TYPES = {"click", "double_click", "hover", "type", "key", "scroll", "browse", "connect", "add_note", "note", "send_invite", "wait", "notify", "next", "pause", "stop"}
+ACTION_TYPES = {"click", "double_click", "hover", "type", "key", "scroll", "browse", "connect", "add_note", "note", "send_invite", "send_without_note", "wait", "notify", "next", "pause", "stop"}
 
 
 def pending():

@@ -19,9 +19,11 @@ export const DEFAULTS = {
     historyLength: 6,
   },
   messages: {
-    // Saved first messages (openers). Sent to the analyzer with every request.
+    // true: every invitation carries a note (a saved first message). false: sent without a note.
+    addNote: true,
+    // Saved first messages (openers). Sent to the analyzer with every request while addNote is on.
     first: [],
-    // 'review': type the message, then pause so the human checks it and sends it.
+    // 'review': prepare the invitation, then pause so the human checks it and sends it.
     // 'auto': the analyzer clicks Send itself.
     sendMode: 'review',
   },

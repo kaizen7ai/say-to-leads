@@ -20,7 +20,9 @@ Do this on each page, then answer `next`.
    mouse; coordinates guessed from screenshots broke on other PCs (screen size, Windows scaling, zoom).
    The next prompt's last-action result says "clicked Connect…", "…Pending…" (→ `next`, `outcome: pending`)
    or "FAILED …" with the button labels it saw (menu already closed → `next`, `outcome: error`).
-4. A modal "Add a note to your invitation?" appears:
+4. A modal "Add a note to your invitation?" appears. If the prompt says `NOTES: off` (Settings → First messages),
+   skip the note steps in 4–6: `{"type": "send_without_note"}` in `auto`, `notify` + `pause` in `review`. The email and
+   weekly-limit cases still apply. LinkedIn may also send right after Connect with no modal → `outcome: sent`.
    - Answer `{"type": "add_note"}`: the extension clicks **Add a note** from the DOM. It sits right next to
      the blue **Send without a note**; a guessed box (small screenshots) can hit that one, so never use a box here.
    - Result "no "Add a note" button" **and** the screenshot has no Add a note either (Premium / Sales Navigator

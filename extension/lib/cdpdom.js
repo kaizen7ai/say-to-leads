@@ -59,6 +59,8 @@ const COUNTER = /(?<!\d)\d{1,3}\s*\/\s*\d{2,4}(?!\d)/; // the note box counter, 
 export const isAddNote = (e) => /add a note/i.test(label(e)) && !/without/i.test(label(e));
 export const isSend = (e) => /^send( now| invitation)?$/i.test(label(e));
 
+export const isSendWithoutNote = (e) => /^send without (a )?note$/i.test(label(e));
+
 export class CdpDom {
   constructor(backend) {
     this.backend = backend;
@@ -116,7 +118,7 @@ export class CdpDom {
     return String(r.result?.value ?? '');
   }
 
-  // step: 'add_note' | 'field' | 'send' → { ok, state, box, inView, length, counter, seen, how }
+  // step: 'add_note' | 'field' | 'send' | 'send_without_note' → { ok, state, box, inView, length, counter, seen, how }
   async invite(step) {
     await this.backend.send('DOM.enable').catch(() => {});
     const { root } = await this.backend.send('DOM.getDocument', { depth: -1, pierce: true });
@@ -169,8 +171,8 @@ export class CdpDom {
       const hit = hits.find((h) => !hits.some((o) => o !== h && inside(h.e, o.e)));
       return hit ? out('found', hit.e, hit.b) : out('none', null, null);
     }
-    if (step === 'send') {
-      const hit = btns.find(({ e }) => isSend(e));
+    if (step === 'send' || step === 'send_without_note') {
+      const hit = btns.find(({ e }) => (step === 'send' ? isSend(e) : isSendWithoutNote(e)));
       return hit ? out(isDisabled(hit.e) ? 'disabled' : 'found', hit.e, hit.b) : out('none', null, null);
     }
     // field

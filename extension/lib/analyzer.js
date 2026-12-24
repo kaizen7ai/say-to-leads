@@ -8,6 +8,20 @@
 
 import { RESULT_SCHEMA, SYSTEM_PROMPT, sanitizeResult } from './schema.js';
 
+// Replaces the job's note steps, so it also works with a job text the user wrote for sending notes.
+const noNoteText = (auto) => `${auto ? 'auto – send the invitation yourself.' : 'review – do NOT send the invitation: notify the human and pause; they send it and resume.'}
+
+NOTES: off – invitations go out WITHOUT a note. This replaces every job step about adding, typing or sending a note;
+add_note, note and send_invite are refused. The other job steps (browse, connect, limits, errors, outcomes) stay.
+- Invitation modal open after "connect": ${auto
+    ? 'answer {"type":"send_without_note"} – the extension clicks "Send without a note". If it FAILED with "no invitation modal found" although the modal is on the screenshot, click the "Send without a note" button by box.'
+    : 'notify "Review: invitation ready for <Full Name> – click Send without a note, then Resume" (photo) and pause. Never click "Send without a note" yourself.'}
+- A note box is open instead: press Escape, then "connect" again.
+- No modal, but a toast says the invitation was sent or the row shows Pending after "clicked Connect": it was sent
+  right away – answer next with outcome "sent".
+- A missing "Add a note" button or a Premium offer for notes is not an error here.
+- After sending, verify as the job says (toast / Pending), then next with outcome "sent".`;
+
 export function buildUserText(req) {
   const hist = req.history.length
     ? req.history.map((h) => `- ${new Date(h.t).toLocaleTimeString()} ${h.summary} → ${h.actions.join(', ') || 'no actions'}`).join('\n')
@@ -21,13 +35,17 @@ export function buildUserText(req) {
     : f.index < 0
       ? `not opened yet (${f.total} pages) – "next" opens page 1: ${f.url}`
       : `page ${f.index + 1} of ${f.total} – ${f.url}${f.index + 1 === f.total ? ' (last)' : ''}`;
-  const first = req.firstMessages?.length
+  const noNote = req.addNote === false;
+  const first = !noNote && req.firstMessages?.length
     ? `\n\nSAVED FIRST MESSAGES (use only when the job asks for one):\n${req.firstMessages.map((m, i) => `${i + 1}. ${m.replace(/\n/g, '\n   ')}`).join('\n')}`
     : '';
-  const pick = req.firstMessages?.length && req.pickedMessage != null
+  const pick = !noNote && req.firstMessages?.length && req.pickedMessage != null
     ? `\n\nMESSAGE FOR THIS PAGE: #${req.pickedMessage + 1} (picked at random for this page)`
     : '';
-  const send = req.sendMode === 'auto'
+  const auto = req.sendMode === 'auto';
+  const send = noNote
+    ? noNoteText(auto)
+    : auto
     ? 'auto – after typing a message, click Send yourself.'
     : 'review – after typing a message, do NOT click Send: notify the human and pause; they send it and resume.';
   const ib = req.inbox;

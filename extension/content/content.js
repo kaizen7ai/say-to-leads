@@ -356,7 +356,7 @@
   // ---------- LinkedIn invitation modal: Add a note → note box → Send ----------
   // "Add a note" (white) sits right next to "Send without a note" (blue): a box guessed from a small
   // screenshot can hit the wrong one, which sends the invitation without the note. So the buttons are
-  // found here by their labels, and "without a note" is never returned.
+  // found here by their labels, and "without a note" is returned only for its own step (notes off).
 
   // LinkedIn renders this modal inside a shadow root (e.g. #interop-outlet), which querySelectorAll
   // does not enter: search the document and every shadow root below it, open or closed (shadowOf).
@@ -418,6 +418,10 @@
       const b = btns.find((x) => !without(x) && (/^send( now| invitation)?$/i.test(textOf(x)) || /^send (now|invitation)/i.test(aria(x))));
       if (!b) return { ok: true, state: 'none', counter, seen };
       return place(b, { state: disabled(b) ? 'disabled' : 'found', counter, seen });
+    }
+    if (step === 'send_without_note') {
+      const b = btns.find((x) => /^send without (a )?note$/i.test(textOf(x) || aria(x)));
+      return b ? place(b, { state: disabled(b) ? 'disabled' : 'found', seen }) : { ok: true, state: 'none', seen };
     }
     return { ok: false, error: `unknown step ${step}` };
   }

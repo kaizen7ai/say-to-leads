@@ -30,7 +30,8 @@ Pending already), or "error" (anything else that kept the invitation from being 
      (ok – clicked "Connect"…). Otherwise next with outcome "error".
    If the screenshot contradicts the result (no modal after "clicked Connect"), try {"type":"connect"} once more,
    then next with outcome "error".
-4. A modal "Add a note to your invitation?" appears.
+4. A modal "Add a note to your invitation?" appears. If the prompt says NOTES: off, do what it says there instead
+   of the note steps in 4-6; the email and weekly-limit cases below still apply.
    - Answer {"type":"add_note"}: the extension clicks the white "Add a note" itself and never the blue
      "Send without a note" right next to it. Never click buttons in this modal by box.
    - If the result is "FAILED – no "Add a note" button" AND the screenshot shows no "Add a note" button in the

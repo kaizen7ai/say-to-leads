@@ -580,6 +580,7 @@ async function cycle() {
     created: Date.now(),
     feed: state.feed,
     job: settings.task.job,
+    addNote: settings.messages.addNote,
     firstMessages: settings.messages.first,
     pickedMessage: run.pick,
     sendMode: settings.messages.sendMode,
@@ -789,9 +790,15 @@ async function connectOnProfile(vp) {
 
 // The invitation modal, found in the DOM like "connect": "add_note" clicks Add a note (never "Send
 // without a note"), "note" types into the note box and reports the counter, "send_invite" clicks the
-// modal's Send once it is enabled. A missing button comes back as the reason, not as a crash.
+// modal's Send once it is enabled. "send_without_note" is the only step when notes are off in Settings,
+// and is refused otherwise. A missing button comes back as the reason, not as a crash.
 async function inviteStep(a) {
   const { input } = run;
+  const { addNote, sendMode } = run.settings.messages;
+  const plain = a.type === 'send_without_note';
+  if (plain && addNote) return { ok: false, error: 'refused – Settings say every invitation carries a note; nothing clicked' };
+  if (plain && sendMode !== 'auto') return { ok: false, error: 'refused – SEND MODE is review: notify the human and pause; nothing clicked' };
+  if (!plain && !addNote) return { ok: false, error: 'refused – notes are off in Settings; nothing clicked' };
   // The debugger sees iframes and closed shadow roots, where the content script found no modal; the
   // content script stays the fallback (DOM driver, or a CDP error) and a second opinion.
   const cdp = run.backend.kind === 'debugger' ? new CdpDom(run.backend) : null;
@@ -806,17 +813,22 @@ async function inviteStep(a) {
     return d;
   };
   const seen = (r) => (r.seen?.length ? ` (buttons seen: ${r.seen.join(' | ')})` : '');
-  const r = await ask(a.type === 'add_note' ? 'add_note' : a.type === 'note' ? 'field' : 'send');
+  const r = await ask({ add_note: 'add_note', note: 'field', send_invite: 'send', send_without_note: 'send_without_note' }[a.type]);
   if (!r?.ok) throw new Error(r?.error || 'the page did not answer');
   if (r.state === 'no_dialog') return { ok: false, error: `no invitation modal found in the page${seen(r)}` };
   if (r.state === 'none') {
-    const what = { add_note: 'no "Add a note" button in the modal', note: 'no note box in the modal', send_invite: 'no Send button in the modal' }[a.type];
+    const what = { add_note: 'no "Add a note" button in the modal', note: 'no note box in the modal', send_invite: 'no Send button in the modal', send_without_note: 'no "Send without a note" button in the modal' }[a.type];
     return { ok: false, error: `${what}${seen(r)}` };
   }
   if (!r.inView) return { ok: false, error: 'the modal button is off screen' };
   if (a.type === 'add_note') {
     await input.click(pointInBox(r.box));
     return { ok: true, note: 'clicked Add a note' };
+  }
+  if (plain) {
+    if (r.state === 'disabled') return { ok: false, error: '"Send without a note" is disabled – the modal may ask for an email address' };
+    await input.click(pointInBox(r.box));
+    return { ok: true, note: 'clicked Send without a note' };
   }
   if (a.type === 'send_invite') {
     if (r.state === 'disabled') return { ok: false, error: `Send is still disabled (counter ${r.counter || '?'}) – type the note first` };
@@ -837,9 +849,11 @@ async function inviteStep(a) {
 }
 
 // Buttons a box click must never hit (a mis-guessed box sends without a note / opens a Sales Navigator list).
-const FORBIDDEN_CLICK = /send without a note|save in sales navigator/i;
+// "Send without a note" is allowed only when the user turned notes off and lets the AI send.
+const forbiddenClick = (label, m) =>
+  /save in sales navigator/i.test(label) || (/send without a note/i.test(label) && (m.addNote || m.sendMode !== 'auto'));
 
-const COUNTED = new Set(['click', 'double_click', 'type', 'key', 'scroll', 'connect', 'add_note', 'note', 'send_invite']);
+const COUNTED = new Set(['click', 'double_click', 'type', 'key', 'scroll', 'connect', 'add_note', 'note', 'send_invite', 'send_without_note']);
 
 async function executeActions(actions, vp, shot) {
   const { input, settings, telegram } = run;
@@ -865,8 +879,8 @@ async function executeActions(actions, vp, shot) {
           const hit = run.backend.kind === 'debugger'
             ? await new CdpDom(run.backend).labelAt(pt.x, pt.y).catch(() => null)
             : await sendToTab(state.tabId, { cmd: 'labelAt', x: pt.x, y: pt.y }).then((r) => (r?.ok ? r.label : null), () => null);
-          if (hit && FORBIDDEN_CLICK.test(hit)) {
-            Object.assign(rec, { ok: false, error: `refused – the box is on "${hit}", which the job never clicks; nothing clicked` });
+          if (hit && forbiddenClick(hit, settings.messages)) {
+            Object.assign(rec, { ok: false, error: `refused – the box is on "${hit}", which must not be clicked; nothing clicked` });
             log.warn(`click refused on "${hit}"`);
             rec.abort = true; // the rest of this turn was planned on top of that click
             break;
@@ -900,7 +914,8 @@ async function executeActions(actions, vp, shot) {
         }
         case 'add_note':
         case 'note':
-        case 'send_invite': {
+        case 'send_invite':
+        case 'send_without_note': {
           const r = await inviteStep(a);
           Object.assign(rec, r);
           (r.ok ? log.info : log.warn)(`${a.type}: ${r.ok ? r.note : r.error}`);

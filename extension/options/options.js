@@ -21,13 +21,14 @@ const SECTIONS = [
     ['task.changeThreshold', 'Screen change threshold', 'number', { adv: true, max: 255, unit: '0–255', help: 'Lower is more sensitive and makes more AI calls.' }],
     ['task.historyLength', 'Past turns the AI remembers', 'number', { adv: true, min: 1, max: 20, int: true, unit: 'turns' }],
   ] },
-  { id: 'messages', group: 'Setup', title: 'First messages', intro: 'Notes sent with connection requests. One is picked at random for each person.', fields: [
+  { id: 'messages', group: 'Setup', title: 'First messages', intro: 'What is sent with each connection request, and who clicks Send.', fields: [
+    ['messages.addNote', 'Add a note to connection requests', 'check', { help: 'Turn off to send them without a note. Your saved messages are kept.' }],
     ['messages.sendMode', 'Send mode', 'select', {
       wide: true,
-      options: [['review', 'Review: type the note, then pause so I can send it'], ['auto', 'Full auto: click Send without asking']],
-      help: 'In Review mode you get a Telegram message. Check the note, click Send on the page, then press Resume in the popup.',
+      options: [['review', 'Review: prepare the request, then pause so I can send it'], ['auto', 'Full auto: click Send without asking']],
+      help: 'In Review mode you get a Telegram message. Check the request, click Send on the page, then press Resume in the popup.',
     }],
-    ['messages.first', 'Saved messages', 'list', { wide: true, addLabel: 'Add message', help: 'Start each message with “Hi” on its own line. The AI adds the person\'s first name there, so leave some room below LinkedIn\'s 300 characters.' }],
+    ['messages.first', 'Saved messages', 'list', { wide: true, when: (v) => v('messages.addNote'), addLabel: 'Add message', help: 'One is picked at random for each person. Start each message with “Hi” on its own line. The AI adds the person\'s first name there, so leave some room below LinkedIn\'s 300 characters.' }],
   ] },
   { id: 'analyzer', group: 'Setup', title: 'Analyzer', intro: 'The AI that looks at each screenshot and decides what to do.', fields: [
     ['analyzer.mode', 'Mode', 'select', { wide: true, options: [['bridge', 'Bridge: debug with Claude Code'], ['anthropic', 'Claude API: needs an API key'], ['gemini', 'Gemini API: needs a Google AI Studio key']] }],

@@ -1,7 +1,7 @@
 // The contract between the extension and any analyzer (Claude Code via bridge, or the API).
 // Keep bridge/cli.py ACTION_TYPES and CLAUDE.md in sync with this file.
 
-export const ACTION_TYPES = ['click', 'double_click', 'hover', 'type', 'key', 'scroll', 'browse', 'connect', 'add_note', 'note', 'send_invite', 'wait', 'notify', 'next', 'pause', 'stop'];
+export const ACTION_TYPES = ['click', 'double_click', 'hover', 'type', 'key', 'scroll', 'browse', 'connect', 'add_note', 'note', 'send_invite', 'send_without_note', 'wait', 'notify', 'next', 'pause', 'stop'];
 
 // Error alarms the analyzer can raise with notify; the extension sends them and stops the run.
 export const ALERT_KINDS = ['weekly_limit', 'linkedin_error'];
@@ -27,7 +27,7 @@ const ACTION_VARIANTS = [
   action(['key'], { key: { type: 'string', description: 'e.g. Enter, Escape, Tab, Ctrl+A' } }),
   action(['scroll'], { dy: { type: 'number', description: 'pixels, positive = down' } }),
   action(['wait'], { ms: { type: 'number' } }),
-  action(['browse', 'connect', 'add_note', 'send_invite']),
+  action(['browse', 'connect', 'add_note', 'send_invite', 'send_without_note']),
   action(['note'], { text: { type: 'string', description: 'the whole note, with \\n for line breaks' } }),
   action(['notify'], {
     text: { type: 'string' },
@@ -76,7 +76,8 @@ Reply with JSON only, matching the schema:
   Connect button itself – directly or in the More (…) menu – and clicks it; RESULT OF YOUR LAST ACTIONS says
   what it did or why it found none. In LinkedIn's invitation modal, "add_note" clicks Add a note (never
   "Send without a note"), "note" types text into the note box and reports the character count, and
-  "send_invite" clicks the modal's Send. "wait" waits ms. "notify" messages the human on Telegram (photo=true to
+  "send_invite" clicks the modal's Send. "send_without_note" clicks Send without a note; it works only when the
+  prompt says NOTES: off and SEND MODE: auto. "wait" waits ms. "notify" messages the human on Telegram (photo=true to
   attach the screenshot; alert="weekly_limit" or "linkedin_error" marks an error alarm, and the run
   stops right after it, so do any cleanup such as Escape before it). "next" means the job on this page is done (outcome = what happened there, when the job
   asks for it): the next feed URL is opened (after
