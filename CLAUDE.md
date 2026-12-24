@@ -140,6 +140,15 @@ model-facing form, in `lib/job-default.js` (the Settings default). In the debug 
   Shift+Enter (newline without sending). Use `key: Enter` to send.
 - Empty `actions` is a valid answer ("nothing to do").
 
+## Versions and branches
+
+- Work goes to `dev`; `master` holds tested releases only. Merge `dev` into `master` (`--no-ff`) after testing.
+- `version` in `extension/manifest.json` is the only place the number is kept; the popup and Settings read it from there.
+- Every release raises it: patch (0.2.1) for fixes, minor (0.3.0) for features, major (1.0.0) when saved settings or
+  the relay / bridge protocol stop being compatible. Browsers accept only numbers and dots.
+- In the same commit add the release to `CHANGELOG.md`; after merging, tag `master` with `v<version>`.
+- The GitHub repository is public: never commit keys, tokens, `extension/.env` or `bridge/data/`.
+
 ## Layout
 
 - Firefox (128+): no `chrome.debugger`, so `lib/platform.js` (`HAS_DEBUGGER`, `IS_FIREFOX`, `captureTabApi`,
@@ -155,6 +164,10 @@ model-facing form, in `lib/job-default.js` (the Settings default). In the debug 
   shown under the key box; the key is never shown back, only …last4 and where it comes from (saved / .env).
   The mode is set only in Settings → Analyzer too; the popup has no AI card.
 
+- `extension/options/` – Settings: a sidebar, one section at a time (`options.html#<id>` opens one). Fields are declared
+  in `SECTIONS` in `options.js` (`when` = shown only in that mode, `min`/`max`/`int`/`check` = validated before Save,
+  `adv` = under Advanced). Save changes writes nothing while a visible field is invalid; the tests save nothing.
+- `extension/popup/` – `describe()` turns the state into the headline; only the buttons that apply now are shown.
 - `extension/background.js` – engine: loop, change detection, schedule/breaks, Telegram commands.
 - `extension/lib/` – `human.js` (timing, mouse paths, typing/typos), `input.js` (CDP vs DOM backends +
   humanizing layer), `capture.js`, `analyzer.js`, `schema.js`, `telegram.js`, `settings.js`, `profiles.js`.

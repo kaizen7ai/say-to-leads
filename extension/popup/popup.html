@@ -1,61 +1,78 @@
 <!doctype html>
-<html>
+<html lang="en">
   <head>
     <meta charset="utf-8" />
+    <title>Say To Leads</title>
     <link rel="stylesheet" href="../ui.css" />
     <link rel="stylesheet" href="popup.css" />
   </head>
   <body>
-    <header>
-      <strong>Say To Leads</strong>
-      <span id="name" class="name"></span>
-      <span id="status" class="pill">idle</span>
+    <header class="row">
+      <img src="../icons/icon32.png" width="20" height="20" alt="" />
+      <div class="grow ellipsis"><strong>Say To Leads</strong> <span id="name" class="muted small"></span></div>
+      <button id="settings" class="link">Settings</button>
     </header>
 
-    <section class="card">
+    <section class="card" aria-live="polite">
       <div class="row">
-        <div class="grow">
-          <div class="label">Linked tab</div>
-          <div id="tabTitle" class="ellipsis muted">— none —</div>
-        </div>
-        <button id="link" class="secondary">Link this tab</button>
+        <div id="headline" class="headline grow"></div>
+        <span id="status" class="pill">Idle</span>
+      </div>
+      <div id="detail" class="muted"></div>
+      <div id="today" class="today hidden">
+        <div class="row small"><span class="grow">Sent today</span><span id="todayText"></span></div>
+        <progress id="todayBar" max="1" value="0" aria-label="Connections sent today"></progress>
+      </div>
+      <div id="summaryBox" class="summary hidden">
+        <div class="muted small">Last AI decision</div>
+        <div id="summary"></div>
       </div>
     </section>
 
-    <label class="sched-toggle" title="On: works only inside the day schedule's intervals, starts by itself and stops at the daily number of connections. Off: works whenever you press Start, with no daily limit.">
-      <input id="schedOn" type="checkbox" />
-      <span>Day schedule</span>
-      <span id="schedNote" class="muted small"></span>
-    </label>
+    <div id="error" class="notice bad hidden" role="alert"></div>
+    <div id="setup" class="notice warn row hidden">
+      <span id="setupText" class="grow"></span>
+      <button id="setupOpen" class="link">Open</button>
+    </div>
+
+    <section class="card row">
+      <div class="grow">
+        <div class="muted small">Linked tab</div>
+        <div id="tabTitle" class="ellipsis"></div>
+      </div>
+      <button id="link">Link this tab</button>
+    </section>
 
     <section class="controls">
       <button id="start" class="primary">Start</button>
+      <button id="resume" class="primary">Resume</button>
       <button id="pause">Pause</button>
-      <button id="resume">Resume</button>
       <button id="stop" class="danger">Stop</button>
     </section>
 
-    <section class="card">
-      <div class="stats">
-        <div><span id="cycles">0</span><label>cycles</label></div>
-        <div><span id="analyses">0</span><label>AI calls</label></div>
-        <div><span id="actions">0</span><label>actions</label></div>
-        <div><span id="events">0</span><label>events</label></div>
-      </div>
-      <div id="meta" class="muted small"></div>
-      <div id="waiting" class="waiting hidden">Waiting for analyzer… <span id="waitSec"></span></div>
-      <div id="summary" class="summary"></div>
-      <div id="error" class="error hidden"></div>
-    </section>
+    <label class="card row sched-toggle" title="On: works only inside the day schedule's intervals, starts by itself and stops at the daily number of connections. Off: works whenever you press Start, with no daily limit.">
+      <span class="grow">
+        <span class="block">Day schedule</span>
+        <span id="schedNote" class="muted small block"></span>
+      </span>
+      <input id="schedOn" type="checkbox" />
+    </label>
 
-    <section class="card log-card">
+    <details id="more" class="card">
+      <summary>Run details and log</summary>
+      <dl class="stats">
+        <div><dt>Checks</dt><dd id="cycles">0</dd></div>
+        <div><dt>AI calls</dt><dd id="analyses">0</dd></div>
+        <div><dt>Actions</dt><dd id="actions">0</dd></div>
+        <div><dt>Events</dt><dd id="events">0</dd></div>
+      </dl>
+      <div id="meta" class="muted small"></div>
+      <div id="log" class="log" tabindex="0" role="region" aria-label="Log"></div>
       <div class="row">
-        <div class="label grow">Log</div>
-        <button id="clear" class="link">clear</button>
-        <button id="settings" class="link">settings ⚙</button>
+        <span id="version" class="muted small grow"></span>
+        <button id="clear" class="link">Clear log</button>
       </div>
-      <div id="log" class="log"></div>
-    </section>
+    </details>
 
     <script src="popup.js" type="module"></script>
   </body>

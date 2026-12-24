@@ -253,6 +253,7 @@ async function handle(msg, sender) {
       await setHold(null);
       setSession('on');
       await start().catch((e) => {
+        state.error = e.message; // kept in the state, so the popup still shows it after an update or a reopen
         setSession('off');
         throw e;
       });
@@ -301,7 +302,8 @@ async function handle(msg, sender) {
       return {};
     case 'testTelegram': {
       const s = await loadSettings();
-      const ok = await new Telegram({ ...s.telegram, enabled: true }).send('✅ Telegram test message', null, { dedupe: false });
+      // msg.telegram: the token / chat id typed in Settings but not saved yet.
+      const ok = await new Telegram({ ...s.telegram, ...msg.telegram, enabled: true }).send('✅ Telegram test message', null, { dedupe: false });
       if (!ok) throw new Error('Send failed – check bot token / chat id (see log).');
       return {};
     }
