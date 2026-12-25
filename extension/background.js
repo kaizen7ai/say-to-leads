@@ -11,6 +11,7 @@ import { analyze, bridgeHealth, buildUserText, estimateCost, mirrorTurn, API_MOD
 import { OUTCOMES } from './lib/schema.js';
 import { Telegram } from './lib/telegram.js';
 import { CdpBackend, DomBackend, HumanInput } from './lib/input.js';
+import { easternTime, sendDay } from './lib/eastern.js';
 import { HAS_DEBUGGER, IS_FIREFOX, hasSiteAccess } from './lib/platform.js';
 import { humanBetween, pointInBox, jitterPoint, chance, rnd, clamp, readingDelayMs } from './lib/human.js';
 
@@ -29,8 +30,9 @@ const state = {
   error: null,
   inRun: false, // a run is going – restored after a worker restart to report it lost
   leads: 0, // URLs in Settings → Leads & job
-  today: { sent: 0, limit: 0 }, // connections sent today and the daily limit (0 = none)
-  wait: null, // why a run is waiting: 'hours' | 'daily' | 'hourly' | 'done' (list done, inbox still checked)
+  left: 0, // leads this run still has to do, with the one it is on
+  today: { sent: 0, limit: 0 }, // connections sent since 6 AM Eastern and the daily limit (0 = none)
+  wait: null, // why a run is waiting: 'daily' | 'hourly' | 'done' (list done, inbox still checked)
 };
 
 const ctl = new RunControl((status) => {
@@ -202,6 +204,7 @@ async function start() {
     input: new HumanInput(backend, { profile, human: settings.human, ctl, tabId: tab.id, showCursor: settings.input.showCursor }),
     feed,
     feedIndex: -1, // nothing opened yet; the first "next" opens feed[0]
+    leadsDone: 0,
     nextPage: false, // set by the "next" action, handled at the end of the cycle
     pick: pickMessage(settings), // saved first message to use on the current page (random per page)
     history: [],
@@ -223,6 +226,7 @@ async function start() {
     error: null,
     lastSummary: '',
     stats: { cycles: 0, analyses: 0, actions: 0, cost: 0 },
+    left: feed.length,
     feed: feed.length ? { index: -1, total: feed.length, url: feed[0] } : null,
   });
   state.inRun = true;
@@ -272,13 +276,12 @@ async function halt(kind, text, photo = null) {
 // Telegram as a table and start again from zero for the next week.
 
 let statsOp = Promise.resolve();
-const dayKey = () => new Date().toLocaleDateString('sv'); // local YYYY-MM-DD
-// Counts go to the week (weekStats) and to the day (dayStats, started over on a new day).
+// Counts go to the week (weekStats) and to the day (dayStats, started over at 6 AM Eastern).
 function bumpStats(field) {
   statsOp = statsOp.then(async () => {
     const got = await chrome.storage.local.get(['weekStats', 'dayStats']);
     const w = got.weekStats ?? { since: Date.now(), sent: 0, pending: 0, error: 0 };
-    const d = got.dayStats?.day === dayKey() ? got.dayStats : { day: dayKey(), sent: 0, pending: 0, error: 0 };
+    const d = got.dayStats?.day === sendDay() ? got.dayStats : { day: sendDay(), sent: 0, pending: 0, error: 0 };
     w[field] = (w[field] || 0) + 1;
     d[field] = (d[field] || 0) + 1;
     await chrome.storage.local.set({ weekStats: w, dayStats: d });
@@ -289,7 +292,7 @@ function bumpStats(field) {
 async function sentToday() {
   await statsOp;
   const { dayStats } = await chrome.storage.local.get('dayStats');
-  return dayStats?.day === dayKey() ? dayStats.sent || 0 : 0;
+  return dayStats?.day === sendDay() ? dayStats.sent || 0 : 0;
 }
 
 // The result of the page that is done.
@@ -301,12 +304,12 @@ async function countResult(outcome) {
   publish();
   if (outcome === 'sent' && limit && state.today.sent === limit && run.feedIndex + 1 < run.feed.length) {
     log.info(`Today's ${limit} connections are sent`);
-    await run.telegram.send(`✅ Today's ${limit} connections are sent. The run goes on tomorrow if the browser stays open.`).catch(() => {});
+    await run.telegram.send(`✅ Today's ${limit} connections are sent. The run goes on after 6 AM Eastern Time if the browser stays open.`).catch(() => {});
   }
 }
 
 // Leads not done yet, with the one the run stopped on.
-const leadsLeft = () => (run ? run.feed.length - Math.max(run.feedIndex, 0) : 0);
+const leadsLeft = () => (run ? run.feed.length - run.leadsDone : 0);
 
 // A monospace table for Telegram: cols = [[header, [cell, …]], …].
 function tgTable(cols) {
@@ -421,6 +424,8 @@ async function endUnlessMonitoring() {
 // Move the linked tab to feed entry i, or end the run after the last one.
 async function openFeedPage(i) {
   const { feed } = run;
+  run.leadsDone = i;
+  state.left = leadsLeft();
   if (i >= feed.length) {
     log.info(`All leads are done (${feed.length})`);
     run.done = true;
@@ -477,10 +482,6 @@ function pickMessage(settings) {
   return n ? Math.floor(Math.random() * n) : null;
 }
 
-// Now in New York, as "HH:MM" (daylight saving included): the Inbox monitor's hours are US Eastern Time.
-const easternNow = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' });
-const localNow = () => new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-
 function inWindow(from, to, now) {
   const toMin = (s) => {
     const [a, b] = String(s).split(':').map(Number);
@@ -520,9 +521,9 @@ async function loop() {
 
     // Why the run must wait now, if it must. It goes on by itself, with the latest Settings.
     const limitReached = !!state.today.limit && (await sentToday()) >= state.today.limit;
-    const wait = run.done ? 'done' : !inWindow(h.workStart, h.workEnd, localNow()) ? 'hours' : limitReached ? 'daily' : overActionBudget() ? 'hourly' : null;
+    const wait = run.done ? 'done' : limitReached ? 'daily' : overActionBudget() ? 'hourly' : null;
     if (wait) {
-      if (run.waiting !== wait) log.info({ done: 'The leads are done – still checking the inbox', hours: 'Outside the work hours – waiting', daily: "Today's connections are sent – waiting for tomorrow", hourly: 'Hourly action limit reached – waiting' }[wait]);
+      if (run.waiting !== wait) log.info({ done: 'The leads are done – still checking the inbox', daily: "Today's connections are sent – waiting for 6 AM Eastern", hourly: 'Hourly action limit reached – waiting' }[wait]);
       run.waiting = state.wait = wait;
       if (run.done) await endUnlessMonitoring(); // switched off in Settings meanwhile
       if ((run.done || limitReached) && monitorsAfterWork(settings)) await guarded(checkInboxOnly);
@@ -725,7 +726,7 @@ async function browsePage(sec) {
 async function inboxDue(settings) {
   const min = Number(settings.monitor.inboxEveryMin) || 0;
   if (min <= 0) return null;
-  if (!inWindow(settings.monitor.windowStart, settings.monitor.windowEnd, easternNow())) return null;
+  if (!inWindow(settings.monitor.windowStart, settings.monitor.windowEnd, easternTime())) return null;
   const { inbox } = await chrome.storage.local.get('inbox');
   if (inbox?.at && Date.now() - inbox.at < min * 60_000) return null;
   return { lastTop: inbox?.top || null, lastAt: inbox?.at || null };

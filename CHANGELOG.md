@@ -2,6 +2,18 @@
 
 The version is the one in `extension/manifest.json`. Each release is tagged `v<version>` on `master`.
 
+## 0.7.0 – 2026-12-25
+
+### Added
+- The popup shows how many connections were sent today, how many can still be sent today, and how many leads are left.
+
+### Changed
+- The daily connection limit starts over at 6 AM US Eastern Time (it was midnight on the computer's clock).
+
+### Removed
+- "Work only from / until". Connections can go out at any hour; only the limits hold them back. The Inbox monitor keeps
+  its own hours.
+
 ## 0.6.0 – 2026-12-25
 
 ### Added

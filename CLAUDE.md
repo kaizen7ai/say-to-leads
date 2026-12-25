@@ -42,7 +42,7 @@ notify + pause (`review`). The engine refuses `send_without_note` and box clicks
 There is no schedule: work starts with Start and ends with Stop, an error alarm or the end of the list. `loop()` waits
 (`state.wait`, status `break`) and goes on by itself when one of these holds it back (Settings → Human behaviour):
 - `human.dailySends` (default 30, 0 = no limit): connections sent today (`dayStats`, counted by `next` with `outcome: sent`).
-- `human.workStart/workEnd`: hours in which work is allowed (default: any time).
+  A day starts at 6 AM US Eastern (`sendDay()` in `lib/eastern.js`).
 - `human.maxActionsPerHour`.
 
 An idle worker is stopped by the browser; `ready` in `background.js` restores the linked tab before any message is handled.
@@ -55,7 +55,7 @@ carries an `INBOX CHECK DUE` section with the previously seen top of the Messagi
 answer `"inbox": {"top": "<first non-Sponsored name in the list>", "unread": [blue bold names], "accepted": [names
 above the previous top that are not unread]}` – the extension stores `top` and sends the Telegram note
 itself. Leave `inbox` out (it stays due) if the panel is collapsed; open it instead.
-Checks happen only between `monitor.windowStart` and `windowEnd` (US Eastern, `easternNow()`). With `monitor.afterWork`
+Checks happen only between `monitor.windowStart` and `windowEnd` (US Eastern, `easternTime()`). With `monitor.afterWork`
 (default on) they go on after the daily limit and after the last lead (`state.wait` = `done`, until Stop): those requests
 have `inboxOnly`, the job `INBOX_JOB`, and the engine drops every action except click, scroll, wait, Escape and notify.
 

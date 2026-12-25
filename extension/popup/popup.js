@@ -8,8 +8,7 @@ const STATUS = { idle: 'Idle', running: 'Working', waiting_ai: 'Waiting for AI',
 
 // Why a run is waiting (state.wait).
 const WAIT = {
-  hours: ['Outside your work hours', 'Goes on by itself when they start.'],
-  daily: ['Done for today', "Today's connections are sent. The run goes on tomorrow if the browser stays open."],
+  daily: ['Done for today', "Today's connections are sent. The run goes on after 6 AM Eastern Time if the browser stays open."],
   done: ['All leads are done', 'Still checking the inbox. Press Stop to end.'],
   hourly: ['Taking a break', 'The hourly action limit is reached. Goes on by itself.'],
 };
@@ -62,7 +61,9 @@ function render() {
 
   const { sent, limit } = state.today;
   show('today', !!limit);
-  $('todayText').textContent = `${sent} of ${limit}`;
+  $('sentToday').textContent = sent;
+  $('moreToday').textContent = limit ? Math.max(0, limit - sent) : 'No limit';
+  $('leadsLeft').textContent = state.inRun ? state.left : state.leads;
   $('todayBar').max = limit || 1;
   $('todayBar').value = Math.min(sent, limit);
 

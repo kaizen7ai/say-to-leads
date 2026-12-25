@@ -19,8 +19,12 @@
         <span id="status" class="pill">Idle</span>
       </div>
       <div id="detail" class="muted"></div>
-      <div id="today" class="today hidden">
-        <div class="row small"><span class="grow">Sent today</span><span id="todayText"></span></div>
+      <dl class="stats">
+        <div><dt>Sent today</dt><dd id="sentToday">0</dd></div>
+        <div><dt>Can still send today</dt><dd id="moreToday">0</dd></div>
+        <div><dt>Leads left</dt><dd id="leadsLeft">0</dd></div>
+      </dl>
+      <div id="today" class="hidden">
         <progress id="todayBar" max="1" value="0" aria-label="Connections sent today"></progress>
       </div>
       <div id="summaryBox" class="summary hidden">

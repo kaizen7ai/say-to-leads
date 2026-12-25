@@ -67,9 +67,7 @@ export const DEFAULTS = {
     idleMoveChance: 0.15, // wander the mouse a bit while idle
     idleScrollChance: 0.05,
     maxActionsPerHour: 150,
-    dailySends: 30, // most connections sent per day; then the run waits for the next day. 0 = no limit
-    workStart: '00:00', // local time window when work is allowed (00:00–23:59 = any time)
-    workEnd: '23:59',
+    dailySends: 30, // most connections sent per day (a day starts at 6 AM US Eastern); then the run waits for the next one. 0 = no limit
     leadBreakMinMin: 5, // break between leads: after one lead is done, before the next one opens (minutes)
     leadBreakMaxMin: 12,
   },
@@ -129,6 +127,10 @@ function migrate(settings) {
     if (n !== undefined) rest.human = { ...rest.human, dailySends: n };
   }
   if (rest.task) delete rest.task.source;
+  if (rest.human) {
+    delete rest.human.workStart; // work hours, before 0.7.0
+    delete rest.human.workEnd;
+  }
   return rest;
 }
 

@@ -69,15 +69,13 @@ const SECTIONS = [
     ['testBridge', 'Test bridge', 'test', { when: (v) => v('analyzer.mode') === 'bridge' }],
   ] },
   { id: 'human', group: 'Behaviour', title: 'Human behaviour', reset: true, intro: 'Limits and pacing. Where there are two numbers, each value is picked at random between them.', fields: [
-    ['human.dailySends', 'Most connections per day', 'number', { int: true, unit: 'connections', help: 'The run then waits until tomorrow. 0 means no limit.' }],
+    ['human.dailySends', 'Most connections per day', 'number', { int: true, unit: 'connections', help: 'Counted from 6 AM US Eastern Time (New York). The run then waits for the next day. 0 means no limit.' }],
     ['human.leadBreakMinMin', 'Break between leads', 'range', { to: 'human.leadBreakMaxMin', step: 0.5, unit: 'minutes' }],
     ['human.maxActionsPerHour', 'Most actions per hour', 'number', { min: 1, int: true, unit: 'actions', help: 'The run waits once this is reached.' }],
     ['human.wpmMin', 'Typing speed', 'range', { to: 'human.wpmMax', min: 5, max: 300, unit: 'words/min' }],
     ['human.typoRate', 'Typo rate', 'number', { max: 0.2, step: 0.01, unit: '0–0.2', help: 'Typos are corrected while typing.' }],
     ['human.loopMinSec', 'Look at the screen every', 'range', { adv: true, to: 'human.loopMaxSec', min: 1, unit: 'seconds' }],
     ['human.thinkMinMs', 'Think before each action', 'range', { adv: true, to: 'human.thinkMaxMs', unit: 'ms' }],
-    ['human.workStart', 'Work only from', 'time', { adv: true, help: '00:00 to 23:59 means any time.' }],
-    ['human.workEnd', 'Work only until', 'time', { adv: true }],
     ['human.idleMoveChance', 'Idle mouse movement chance', 'number', { adv: true, max: 1, step: 0.01, unit: '0–1' }],
     ['human.idleScrollChance', 'Idle scroll chance', 'number', { adv: true, max: 1, step: 0.01, unit: '0–1' }],
     ['input.driver', 'Input driver', 'select', {
