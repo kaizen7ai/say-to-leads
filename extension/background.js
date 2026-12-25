@@ -192,12 +192,16 @@ async function start() {
     throw new Error('Gemini API mode needs a Gemini API key: enter it in Settings → Analyzer and press Save key (or switch the AI to Debug).');
   }
   const list = parseFeed(settings.task.feed);
-  if (!list.length && settings.analyzer.mode !== 'none') throw new Error('Add at least one lead in Settings → Leads & job first.');
   // Finished leads are skipped; failed ones get another try after the new ones.
   const results = await leadResults();
+  // An empty list is fine once leads were sent (they leave it): then only the inbox is left to check.
+  const worked = Object.keys(results).length > 0;
+  if (!list.length && settings.analyzer.mode !== 'none' && !(worked && monitorsAfterWork(settings))) {
+    throw new Error('Add at least one lead in Settings → Leads & job first.');
+  }
   const result = (url) => results[leadKey(url)];
   const feed = [...list.filter((u) => !result(u)), ...list.filter((u) => result(u) && !finished(result(u)))];
-  const allDone = list.length > 0 && !feed.length;
+  const allDone = !feed.length && settings.analyzer.mode !== 'none';
   if (allDone && !monitorsAfterWork(settings)) throw new Error('All leads in your list are done. Add new ones in Settings → Leads & job, or press Start over.');
   if (/^(chrome|edge|about|chrome-extension|moz-extension|view-source|resource|devtools):/.test(tab.url || '')) throw new Error('Browser internal pages cannot be automated.');
 
@@ -320,6 +324,16 @@ function rememberLead(url, outcome) {
   return statsOp;
 }
 
+// A lead whose request went out leaves the list in Settings; every other line stays as it is. Its result is
+// still remembered, so it is skipped if it is ever added again.
+async function removeLead(url) {
+  const { settings } = await chrome.storage.local.get('settings');
+  if (!settings?.task?.feed) return;
+  const key = leadKey(url);
+  const feed = settings.task.feed.split('\n').filter((l) => !l.trim() || l.trim().startsWith('#') || leadKey(l.trim()) !== key).join('\n');
+  if (feed !== settings.task.feed) await chrome.storage.local.set({ settings: { ...settings, task: { ...settings.task, feed } } });
+}
+
 async function sentToday() {
   await statsOp;
   const { dayStats } = await chrome.storage.local.get('dayStats');
@@ -330,6 +344,7 @@ async function sentToday() {
 async function countResult(outcome) {
   run.results[outcome]++;
   await rememberLead(run.feed[run.feedIndex], outcome);
+  if (outcome === 'sent') await removeLead(run.feed[run.feedIndex]).catch((e) => log.warn(`Lead not removed from the list: ${e.message}`));
   await bumpStats(outcome);
   const limit = Number(run.settings.human.dailySends) || 0;
   state.today = { sent: await sentToday(), limit };

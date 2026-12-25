@@ -2,6 +2,12 @@
 
 The version is the one in `extension/manifest.json`. Each release is tagged `v<version>` on `master`.
 
+## 0.9.0 – 2026-12-25
+
+### Changed
+- A lead is removed from the list in Settings once its connection request is sent. Already pending and failed leads stay.
+- With an empty list after leads were sent, Start checks the inbox if "Keep checking" is on.
+
 ## 0.8.0 – 2026-12-25
 
 ### Added

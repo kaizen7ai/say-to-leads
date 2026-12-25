@@ -29,7 +29,7 @@ sends screenshots and, while idle, makes small humanized mouse drifts / scroll-a
 when the job on a page is done, answer `next` again for the following URL (history is reset per
 page). After the last URL, `next` ends the run (or leaves it on for the inbox, see Inbox monitor) and a Telegram table goes out (`sendRunReport`: sent, already pending,
 failed). Each lead's last outcome is kept in `leadResults` (by `leadKey`):
-a new Start skips `sent` and `pending` and puts `error` last; the popup's Start over clears it. The prompt's `FEED:` line shows `not opened yet` or
+`sent` also removes the lead from `task.feed` (`removeLead`); a new Start skips `sent` and `pending` and puts `error` last; the popup's Start over clears it. The prompt's `FEED:` line shows `not opened yet` or
 `page i of n – <url>`.
 
 Settings → First messages holds saved openers (`messages.first`); they appear in the prompt under
