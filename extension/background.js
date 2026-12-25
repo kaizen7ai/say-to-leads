@@ -7,7 +7,7 @@ import { resolveProfile, detectHardware } from './lib/profiles.js';
 import { RunControl, StopSignal } from './lib/control.js';
 import { log, getLogs, clearLogs, setVerbose } from './lib/logger.js';
 import { captureTab, diffThumbs, blobToBase64 } from './lib/capture.js';
-import { analyze, bridgeHealth, buildUserText, estimateCost, mirrorTurn, API_MODES, activeModel } from './lib/analyzer.js';
+import { analyze, bridgeHealth, buildUserText, estimateCost, mirrorTurn, API_MODES, INBOX_JOB, activeModel } from './lib/analyzer.js';
 import { OUTCOMES } from './lib/schema.js';
 import { Telegram } from './lib/telegram.js';
 import { CdpBackend, DomBackend, HumanInput } from './lib/input.js';
@@ -30,7 +30,7 @@ const state = {
   inRun: false, // a run is going – restored after a worker restart to report it lost
   leads: 0, // URLs in Settings → Leads & job
   today: { sent: 0, limit: 0 }, // connections sent today and the daily limit (0 = none)
-  wait: null, // why a run is waiting: 'hours' | 'daily' | 'hourly'
+  wait: null, // why a run is waiting: 'hours' | 'daily' | 'hourly' | 'done' (list done, inbox still checked)
 };
 
 const ctl = new RunControl((status) => {
@@ -211,6 +211,9 @@ async function start() {
     actionTimes: [],
     results: { sent: 0, pending: 0, error: 0 }, // for the report at the end of the list
     waiting: null, // what the run waits for, see loop()
+    done: false, // all leads are done; the run goes on for the inbox only
+    inboxOnly: false, // an inbox check outside the lead work is going on
+    inboxRetryAt: 0, // no such check before this time (the last one could not read the panel)
   };
   Object.assign(state, {
     startedAt: Date.now(),
@@ -320,7 +323,7 @@ function tgTable(cols) {
 async function sendRunReport() {
   const r = run.results;
   const cols = [['Sent', [String(r.sent)]], ['Already pending', [String(r.pending)]], ['Failed', [String(r.error)]]];
-  await run.telegram.send(`🏁 <b>All ${run.feed.length} leads are done</b>\n${tgTable(cols)}`, null, { dedupe: false, html: true }).catch(() => false);
+  await run.telegram.send(`🏁 <b>All ${run.feed.length} leads are done</b>\n${tgTable(cols)}${monitorsAfterWork(run.settings) ? '\nThe inbox is still checked until you press Stop.' : ''}`, null, { dedupe: false, html: true }).catch(() => false);
   log.info('Run report', { ...r });
 }
 
@@ -406,14 +409,23 @@ async function leadBreak() {
   ctl.set('running');
 }
 
+// Whether the inbox is still checked once the leads are done or the daily limit is reached.
+const monitorsAfterWork = (s) => s.monitor.afterWork && Number(s.monitor.inboxEveryMin) > 0 && s.analyzer.mode !== 'none';
+
+async function endUnlessMonitoring() {
+  if (monitorsAfterWork(run.settings)) return;
+  await stop('all leads are done');
+  throw new StopSignal();
+}
+
 // Move the linked tab to feed entry i, or end the run after the last one.
 async function openFeedPage(i) {
   const { feed } = run;
   if (i >= feed.length) {
     log.info(`All leads are done (${feed.length})`);
+    run.done = true;
     await sendRunReport();
-    await stop('all leads are done');
-    throw new StopSignal();
+    return endUnlessMonitoring();
   }
   if (i > 0) await leadBreak(); // a person takes a break before the next lead
   run.feedIndex = i;
@@ -465,15 +477,18 @@ function pickMessage(settings) {
   return n ? Math.floor(Math.random() * n) : null;
 }
 
-function inWorkHours(h) {
+// Now in New York, as "HH:MM" (daylight saving included): the Inbox monitor's hours are US Eastern Time.
+const easternNow = () => new Date().toLocaleTimeString('en-GB', { timeZone: 'America/New_York', hour: '2-digit', minute: '2-digit' });
+const localNow = () => new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+function inWindow(from, to, now) {
   const toMin = (s) => {
     const [a, b] = String(s).split(':').map(Number);
     return (a || 0) * 60 + (b || 0);
   };
-  const d = new Date();
-  const cur = d.getHours() * 60 + d.getMinutes();
-  const s = toMin(h.workStart);
-  const e = toMin(h.workEnd);
+  const cur = toMin(now);
+  const s = toMin(from);
+  const e = toMin(to);
   return s <= e ? cur >= s && cur <= e : cur >= s || cur <= e; // supports overnight windows
 }
 
@@ -485,6 +500,17 @@ function overActionBudget() {
 
 // ---------- main loop ----------
 
+// An error in a step stops the run with an alarm.
+async function guarded(step) {
+  try {
+    return await step();
+  } catch (e) {
+    if (e instanceof StopSignal || ctl.stopped) throw new StopSignal();
+    await halt('extension_error', e.message);
+    throw new StopSignal();
+  }
+}
+
 async function loop() {
   while (true) {
     await ctl.checkpoint();
@@ -493,10 +519,13 @@ async function loop() {
     const h = settings.human;
 
     // Why the run must wait now, if it must. It goes on by itself, with the latest Settings.
-    const wait = !inWorkHours(h) ? 'hours' : state.today.limit && (await sentToday()) >= state.today.limit ? 'daily' : overActionBudget() ? 'hourly' : null;
+    const limitReached = !!state.today.limit && (await sentToday()) >= state.today.limit;
+    const wait = run.done ? 'done' : !inWindow(h.workStart, h.workEnd, localNow()) ? 'hours' : limitReached ? 'daily' : overActionBudget() ? 'hourly' : null;
     if (wait) {
-      if (run.waiting !== wait) log.info({ hours: 'Outside the work hours – waiting', daily: "Today's connections are sent – waiting for tomorrow", hourly: 'Hourly action limit reached – waiting' }[wait]);
+      if (run.waiting !== wait) log.info({ done: 'The leads are done – still checking the inbox', hours: 'Outside the work hours – waiting', daily: "Today's connections are sent – waiting for tomorrow", hourly: 'Hourly action limit reached – waiting' }[wait]);
       run.waiting = state.wait = wait;
+      if (run.done) await endUnlessMonitoring(); // switched off in Settings meanwhile
+      if ((run.done || limitReached) && monitorsAfterWork(settings)) await guarded(checkInboxOnly);
       ctl.set('break');
       await ctl.sleep(30_000);
       continue;
@@ -509,14 +538,7 @@ async function loop() {
     }
 
     ctl.set('running');
-    let delay = null;
-    try {
-      delay = await cycle();
-    } catch (e) {
-      if (e instanceof StopSignal || ctl.stopped) throw new StopSignal();
-      await halt('extension_error', e.message);
-      throw new StopSignal();
-    }
+    const delay = await guarded(cycle);
     ctl.set('running');
     publish();
     const base = delay ?? humanBetween(h.loopMinSec, h.loopMaxSec) * 1000;
@@ -564,6 +586,7 @@ async function cycle() {
   run.lastThumb = shot.thumb;
   const stale = Date.now() - run.lastAnalysisAt > settings.task.forceAnalyzeEverySec * 1000;
   const inbox = await inboxDue(settings);
+  if (run.inboxOnly && !inbox) return null;
   log.debug(`cycle ${state.stats.cycles}: diff=${Number.isFinite(diff) ? diff.toFixed(1) : '∞'} stale=${stale} inbox=${!!inbox}`);
 
   if (diff < settings.task.changeThreshold && !stale && !inbox) {
@@ -579,7 +602,8 @@ async function cycle() {
     id: `${Date.now().toString(36)}-${state.stats.cycles}`,
     created: Date.now(),
     feed: state.feed,
-    job: settings.task.job,
+    job: run.inboxOnly ? INBOX_JOB : settings.task.job,
+    inboxOnly: run.inboxOnly,
     addNote: settings.messages.addNote,
     firstMessages: settings.messages.first,
     pickedMessage: run.pick,
@@ -616,6 +640,11 @@ async function cycle() {
     mirrorTurn(settings, { ...req, model, usage, prompt: buildUserText(req), result: answer });
   }
 
+  if (run.inboxOnly) {
+    const refused = result.actions.filter((a) => !inboxAction(a));
+    if (refused.length) log.warn(`Inbox check: ignored ${refused.map((a) => a.type).join(', ')}`);
+    result.actions = result.actions.filter(inboxAction);
+  }
   run.lastAnalysisAt = Date.now();
   state.stats.analyses++;
   state.lastSummary = result.summary;
@@ -696,9 +725,37 @@ async function browsePage(sec) {
 async function inboxDue(settings) {
   const min = Number(settings.monitor.inboxEveryMin) || 0;
   if (min <= 0) return null;
+  if (!inWindow(settings.monitor.windowStart, settings.monitor.windowEnd, easternNow())) return null;
   const { inbox } = await chrome.storage.local.get('inbox');
   if (inbox?.at && Date.now() - inbox.at < min * 60_000) return null;
   return { lastTop: inbox?.top || null, lastAt: inbox?.at || null };
+}
+
+// What the AI may do while only the inbox is checked: nothing that touches a lead or writes to anyone.
+const inboxAction = (a) => ['click', 'scroll', 'wait', 'notify'].includes(a.type) || (a.type === 'key' && a.key === 'Escape');
+const LEAD_BUTTON = /^\+?\s*(connect|follow|message|more|pending|send|add a note|accept|ignore|withdraw)\b/i;
+
+// The inbox check while the leads are done or the daily limit is reached. A few looks, since the panel may
+// have to be opened first; if it stays unreadable, try again later instead of asking the AI every cycle.
+async function checkInboxOnly() {
+  if (Date.now() < run.inboxRetryAt) return;
+  const { history, lastActions } = run;
+  Object.assign(run, { inboxOnly: true, history: [], lastActions: [] });
+  try {
+    for (let i = 0; i < 3; i++) {
+      if (!(await inboxDue(run.settings))) return;
+      const asked = state.stats.analyses;
+      await cycle();
+      if (state.stats.analyses === asked) return; // no screenshot (tab in the background): next time
+      await ctl.sleep(humanBetween(1500, 4000));
+    }
+    if (await inboxDue(run.settings)) {
+      run.inboxRetryAt = Date.now() + 15 * 60_000;
+      log.warn('The Messaging panel could not be read – trying again in 15 minutes');
+    }
+  } finally {
+    Object.assign(run, { inboxOnly: false, history, lastActions });
+  }
 }
 
 async function onInboxReport(r) {
@@ -879,7 +936,7 @@ async function executeActions(actions, vp, shot) {
           const hit = run.backend.kind === 'debugger'
             ? await new CdpDom(run.backend).labelAt(pt.x, pt.y).catch(() => null)
             : await sendToTab(state.tabId, { cmd: 'labelAt', x: pt.x, y: pt.y }).then((r) => (r?.ok ? r.label : null), () => null);
-          if (hit && forbiddenClick(hit, settings.messages)) {
+          if (hit && (forbiddenClick(hit, settings.messages) || (run.inboxOnly && LEAD_BUTTON.test(hit)))) {
             Object.assign(rec, { ok: false, error: `refused – the box is on "${hit}", which must not be clicked; nothing clicked` });
             log.warn(`click refused on "${hit}"`);
             rec.abort = true; // the rest of this turn was planned on top of that click

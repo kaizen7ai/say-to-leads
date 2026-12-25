@@ -22,6 +22,13 @@ add_note, note and send_invite are refused. The other job steps (browse, connect
 - A missing "Add a note" button or a Premium offer for notes is not an error here.
 - After sending, verify as the job says (toast / Pending), then next with outcome "sent".`;
 
+// The job while the lead work is over for now: only the inbox is checked.
+export const INBOX_JOB = `Inbox check only. The lead work is finished or waiting, so do nothing on the profile or page itself.
+Read LinkedIn's Messaging panel as the prompt's INBOX CHECK says and report it in "inbox".
+If the panel is collapsed, click its header once to open it; the next screenshot shows the list. Never open a
+conversation, write, connect, or answer "next". Allowed actions: click, scroll, wait, key Escape, notify.
+If a login page, captcha or security check is shown: notify with alert "linkedin_error" (photo).`;
+
 export function buildUserText(req) {
   const hist = req.history.length
     ? req.history.map((h) => `- ${new Date(h.t).toLocaleTimeString()} ${h.summary} → ${h.actions.join(', ') || 'no actions'}`).join('\n')
@@ -30,16 +37,18 @@ export function buildUserText(req) {
     ? req.lastActions.map((a) => `- ${a.type}: ${a.ok ? `ok${a.note ? ' – ' + a.note : ''}` : 'FAILED ' + a.error}`).join('\n')
     : '(none)';
   const f = req.feed;
-  const feed = !f
+  const feed = req.inboxOnly
+    ? '(lead work is finished or waiting – inbox check only)'
+    : !f
     ? '(no feed – working on the linked tab as it is)'
     : f.index < 0
       ? `not opened yet (${f.total} pages) – "next" opens page 1: ${f.url}`
       : `page ${f.index + 1} of ${f.total} – ${f.url}${f.index + 1 === f.total ? ' (last)' : ''}`;
   const noNote = req.addNote === false;
-  const first = !noNote && req.firstMessages?.length
+  const first = !noNote && !req.inboxOnly && req.firstMessages?.length
     ? `\n\nSAVED FIRST MESSAGES (use only when the job asks for one):\n${req.firstMessages.map((m, i) => `${i + 1}. ${m.replace(/\n/g, '\n   ')}`).join('\n')}`
     : '';
-  const pick = !noNote && req.firstMessages?.length && req.pickedMessage != null
+  const pick = !noNote && !req.inboxOnly && req.firstMessages?.length && req.pickedMessage != null
     ? `\n\nMESSAGE FOR THIS PAGE: #${req.pickedMessage + 1} (picked at random for this page)`
     : '';
   const auto = req.sendMode === 'auto';
@@ -56,7 +65,7 @@ export function buildUserText(req) {
 Previous top: ${ib.lastTop ? `"${ib.lastTop}" (${new Date(ib.lastAt).toLocaleString()})` : '(none – first check, accepted = [])'}.
 Conversations listed above the previous top that are NOT unread are people who accepted the invitation
 (put them in accepted). If the panel is collapsed, click its header to open it and leave "inbox" out this turn.`;
-  return `FEED: ${feed}${first}${pick}\n\nSEND MODE: ${send}${inbox}\n\nPAGE: ${req.page.title}\nURL: ${req.page.url}\nLOCAL TIME: ${new Date(req.created).toString()}\n\nRESULT OF YOUR LAST ACTIONS:\n${last}\n\nRECENT HISTORY:\n${hist}`;
+  return `FEED: ${feed}${first}${pick}${req.inboxOnly ? '' : `\n\nSEND MODE: ${send}`}${inbox}\n\nPAGE: ${req.page.title}\nURL: ${req.page.url}\nLOCAL TIME: ${new Date(req.created).toString()}\n\nRESULT OF YOUR LAST ACTIONS:\n${last}\n\nRECENT HISTORY:\n${hist}`;
 }
 
 // The job is fixed for a run, so it belongs with the system prompt (cacheable), not the per-turn text.

@@ -5,6 +5,7 @@ import { detectHardware, resolveProfile } from '../lib/profiles.js';
 import { HAS_DEBUGGER, ALL_SITES, hasSiteAccess } from '../lib/platform.js';
 
 const API = ['anthropic', 'gemini'];
+const inboxOn = (v) => Number(v('monitor.inboxEveryMin')) > 0;
 
 // One section per sidebar entry. Fields: [path, label, type, extra].
 //  type: text | number | range | textarea | check | select | password | time | list | apikey | test
@@ -100,8 +101,11 @@ const SECTIONS = [
     ['telegram.alerts.linkedinError', 'LinkedIn error', 'check', { when: (v) => v('telegram.enabled'), help: 'Premium gone, login page, captcha or error page. The run stops, with or without this alert.' }],
     ['telegram.alerts.extensionError', 'Extension error', 'check', { when: (v) => v('telegram.enabled'), help: 'A crash, API error or failed action. The run stops, with or without this alert.' }],
   ] },
-  { id: 'inbox', group: 'Notifications', title: 'Inbox monitor', intro: 'During a run, the AI also checks LinkedIn\'s Messaging panel for new messages and accepted invitations.', fields: [
+  { id: 'inbox', group: 'Notifications', title: 'Inbox monitor', intro: 'The AI checks LinkedIn\'s Messaging panel for new messages and accepted invitations, and tells you on Telegram. Press Start in the popup to begin.', fields: [
     ['monitor.inboxEveryMin', 'Check every', 'number', { wide: true, unit: 'minutes', help: '0 turns it off. Not checked while paused.' }],
+    ['monitor.windowStart', 'Check from', 'time', { when: inboxOn, help: 'US Eastern Time (New York).' }],
+    ['monitor.windowEnd', 'Check until', 'time', { when: inboxOn, help: 'US Eastern Time (New York).' }],
+    ['monitor.afterWork', 'Keep checking after the daily limit is reached or all leads are done', 'check', { wide: true, when: inboxOn, help: 'The run then stays on until you press Stop. Keep the browser and the LinkedIn tab open.' }],
   ] },
 ];
 

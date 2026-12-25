@@ -35,7 +35,8 @@ LinkedIn inbox during a run and reports to you on Telegram.
 5. Press **Start**. Start opens no page and does no job on its own; while the screen is unchanged it
    only makes small humanized idle moves (mouse drift, a short scroll down and back). In Claude Code, tell Claude the job and ask it to *"run the debug
    loop"* (see `CLAUDE.md`). Claude looks at each screenshot and sends back actions. Its first `next`
-   opens feed URL 1, each later `next` the following URL; the run ends after the last one.
+   opens feed URL 1, each later `next` the following URL; after the last one the run ends, or only checks the inbox until Stop
+   (Settings → Inbox monitor).
 
 ## Humanized behaviour
 

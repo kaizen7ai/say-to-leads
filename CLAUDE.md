@@ -27,7 +27,7 @@ nothing is fetched from or sent to a server. Start needs at least one (except in
 sends screenshots and, while idle, makes small humanized mouse drifts / scroll-and-back moves
 (`human.idleMoveChance`, `human.idleScrollChance`). The first `next` action opens URL 1;
 when the job on a page is done, answer `next` again for the following URL (history is reset per
-page). After the last URL, `next` ends the run and a Telegram table goes out (`sendRunReport`: sent, already pending,
+page). After the last URL, `next` ends the run (or leaves it on for the inbox, see Inbox monitor) and a Telegram table goes out (`sendRunReport`: sent, already pending,
 failed). A new Start begins at the top of the list again. The prompt's `FEED:` line shows `not opened yet` or
 `page i of n – <url>`.
 
@@ -55,6 +55,9 @@ carries an `INBOX CHECK DUE` section with the previously seen top of the Messagi
 answer `"inbox": {"top": "<first non-Sponsored name in the list>", "unread": [blue bold names], "accepted": [names
 above the previous top that are not unread]}` – the extension stores `top` and sends the Telegram note
 itself. Leave `inbox` out (it stays due) if the panel is collapsed; open it instead.
+Checks happen only between `monitor.windowStart` and `windowEnd` (US Eastern, `easternNow()`). With `monitor.afterWork`
+(default on) they go on after the daily limit and after the last lead (`state.wait` = `done`, until Stop): those requests
+have `inboxOnly`, the job `INBOX_JOB`, and the engine drops every action except click, scroll, wait, Escape and notify.
 
 ## Claude API mode (production)
 

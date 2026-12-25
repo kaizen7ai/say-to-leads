@@ -2,6 +2,13 @@
 
 The version is the one in `extension/manifest.json`. Each release is tagged `v<version>` on `master`.
 
+## 0.6.0 – 2026-12-25
+
+### Added
+- Inbox monitor: the hours in which the inbox is checked, in US Eastern Time. Default 6 AM to 11 PM (it was any time).
+- Inbox monitor: keep checking after the daily limit is reached or all leads are done. On by default, so a finished
+  run stays on until you press Stop. Turn it off to end the run with the last lead, as before.
+
 ## 0.5.0 – 2026-12-25
 
 ### Added

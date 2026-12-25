@@ -31,6 +31,11 @@ export const DEFAULTS = {
     // Every N minutes the analyzer reads the Messaging panel: unread (blue bold) conversations are
     // new messages, and a new name on top since the last check is someone who accepted. 0 = off.
     inboxEveryMin: 60,
+    // Checks happen only between these times, US Eastern (New York) time.
+    windowStart: '06:00',
+    windowEnd: '23:00',
+    // Keep checking after the daily limit is reached or the list is done (the run then goes on until Stop).
+    afterWork: true,
   },
   analyzer: {
     mode: 'bridge', // 'bridge' (debug, Claude Code) | 'anthropic' (Claude API key) | 'gemini' (Gemini API key) | 'none' (no AI, for testing)

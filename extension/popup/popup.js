@@ -10,6 +10,7 @@ const STATUS = { idle: 'Idle', running: 'Working', waiting_ai: 'Waiting for AI',
 const WAIT = {
   hours: ['Outside your work hours', 'Goes on by itself when they start.'],
   daily: ['Done for today', "Today's connections are sent. The run goes on tomorrow if the browser stays open."],
+  done: ['All leads are done', 'Still checking the inbox. Press Stop to end.'],
   hourly: ['Taking a break', 'The hourly action limit is reached. Goes on by itself.'],
 };
 
@@ -19,7 +20,7 @@ const clock = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minut
 function describe() {
   const s = state.status;
   const f = state.inRun ? state.feed : null;
-  const lead = !f ? 'Working on the linked tab' : f.index < 0 ? 'Opening the first lead' : `Lead ${f.index + 1} of ${f.total}`;
+  const lead = state.inRun && state.wait ? 'Checking the inbox' : !f ? 'Working on the linked tab' : f.index < 0 ? 'Opening the first lead' : `Lead ${f.index + 1} of ${f.total}`;
   switch (s) {
     case 'running':
       return [lead, ''];
