@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Say To Leads – Human Flow",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "Screen-driven, human-paced automation for one linked tab. Debug mode routes AI analysis through a local bridge (Claude Code).",
   "icons": {
     "16": "icons/icon16.png",

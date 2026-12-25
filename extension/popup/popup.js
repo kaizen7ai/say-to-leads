@@ -32,6 +32,8 @@ function describe() {
       return WAIT[state.wait] || ['Taking a break', ''];
   }
   if (!state.tabId) return ['Link a tab to begin', 'Open LinkedIn, then press “Link this tab”.'];
+  if (state.leads && state.done >= state.leads) return ['All leads are done', 'Add new leads in Settings, or start over.'];
+  if (state.done) return ['Ready to start', `${state.done} of ${state.leads} leads are done. Start goes on with the rest.`];
   return ['Ready to start', state.leads ? `${state.leads} lead${state.leads > 1 ? 's' : ''} in your list` : ''];
 }
 
@@ -63,7 +65,7 @@ function render() {
   show('today', !!limit);
   $('sentToday').textContent = sent;
   $('moreToday').textContent = limit ? Math.max(0, limit - sent) : 'No limit';
-  $('leadsLeft').textContent = state.inRun ? state.left : state.leads;
+  $('leadsLeft').textContent = state.inRun ? state.left : state.leads - state.done;
   $('todayBar').max = limit || 1;
   $('todayBar').value = Math.min(sent, limit);
 
@@ -73,6 +75,7 @@ function render() {
   $('error').textContent = error;
   show('error', !!error);
   show('setup', !active && !state.leads);
+  show('startOver', !active && state.done > 0);
 
   for (const k of ['cycles', 'analyses', 'actions']) $(k).textContent = state.stats[k];
   const bits = [];
@@ -107,6 +110,18 @@ $('start').onclick = () => act('start');
 $('pause').onclick = () => act('pause');
 $('resume').onclick = () => act('resume');
 $('stop').onclick = () => act('stop');
+// Asks once more on the button itself: the finished leads would all be visited again.
+let sure = null;
+function askAgain(on) {
+  clearTimeout(sure);
+  sure = on ? setTimeout(() => askAgain(false), 5000) : null;
+  $('startOver').textContent = on ? 'Forget finished leads? Press again' : 'Start over';
+}
+$('startOver').onclick = () => {
+  const confirmed = !!sure;
+  askAgain(!confirmed);
+  if (confirmed) act('startOver');
+};
 $('clear').onclick = () => {
   $('log').textContent = '';
   act('clearLogs');

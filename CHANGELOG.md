@@ -2,6 +2,17 @@
 
 The version is the one in `extension/manifest.json`. Each release is tagged `v<version>` on `master`.
 
+## 0.8.0 – 2026-12-25
+
+### Added
+- Finished leads (sent or already pending) are remembered, so a new Start goes on with the rest of the list. Failed
+  leads are tried again after the new ones.
+- "Start over" in the popup forgets the finished leads.
+
+### Changed
+- A lead that is in the list twice is visited once.
+- With all leads done, Start only checks the inbox if "Keep checking" is on in Settings → Inbox monitor.
+
 ## 0.7.0 – 2026-12-25
 
 ### Added

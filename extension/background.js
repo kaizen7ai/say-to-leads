@@ -30,6 +30,7 @@ const state = {
   error: null,
   inRun: false, // a run is going – restored after a worker restart to report it lost
   leads: 0, // URLs in Settings → Leads & job
+  done: 0, // how many of them are finished (sent or already pending), in any run
   left: 0, // leads this run still has to do, with the one it is on
   today: { sent: 0, limit: 0 }, // connections sent since 6 AM Eastern and the daily limit (0 = none)
   wait: null, // why a run is waiting: 'daily' | 'hourly' | 'done' (list done, inbox still checked)
@@ -65,10 +66,13 @@ const ready = (async () => {
   await refreshInfo();
 })().catch((e) => log.warn(`Restore failed: ${e.message}`));
 
-// What the popup shows besides the run: how many leads are entered, and today's count.
+// What the popup shows besides the run: how many leads are entered and done, and today's count.
 async function refreshInfo() {
   const s = await loadSettings();
-  state.leads = feedLines(s.task.feed).length;
+  const keys = [...new Set(feedLines(s.task.feed).map(leadKey))];
+  const results = await leadResults();
+  state.leads = keys.length;
+  state.done = keys.filter((k) => finished(results[k])).length;
   state.today = { sent: await sentToday(), limit: Number(s.human.dailySends) || 0 };
   publish();
 }
@@ -128,6 +132,12 @@ async function handle(msg) {
       ctl.resume();
       log.info('Resumed');
       return {};
+    case 'startOver':
+      if (ctl.active) throw new Error('Stop the run before starting over.');
+      await chrome.storage.local.remove('leadResults');
+      log.info('Finished leads forgotten – the next Start begins at the top of the list');
+      await refreshInfo();
+      return {};
     case 'clearLogs':
       clearLogs();
       return {};
@@ -181,8 +191,14 @@ async function start() {
   if (settings.analyzer.mode === 'gemini' && !String(settings.analyzer.geminiKey || '').trim()) {
     throw new Error('Gemini API mode needs a Gemini API key: enter it in Settings → Analyzer and press Save key (or switch the AI to Debug).');
   }
-  const feed = parseFeed(settings.task.feed);
-  if (!feed.length && settings.analyzer.mode !== 'none') throw new Error('Add at least one lead in Settings → Leads & job first.');
+  const list = parseFeed(settings.task.feed);
+  if (!list.length && settings.analyzer.mode !== 'none') throw new Error('Add at least one lead in Settings → Leads & job first.');
+  // Finished leads are skipped; failed ones get another try after the new ones.
+  const results = await leadResults();
+  const result = (url) => results[leadKey(url)];
+  const feed = [...list.filter((u) => !result(u)), ...list.filter((u) => result(u) && !finished(result(u)))];
+  const allDone = list.length > 0 && !feed.length;
+  if (allDone && !monitorsAfterWork(settings)) throw new Error('All leads in your list are done. Add new ones in Settings → Leads & job, or press Start over.');
   if (/^(chrome|edge|about|chrome-extension|moz-extension|view-source|resource|devtools):/.test(tab.url || '')) throw new Error('Browser internal pages cannot be automated.');
 
   setVerbose(settings.debug.verbose);
@@ -214,7 +230,7 @@ async function start() {
     actionTimes: [],
     results: { sent: 0, pending: 0, error: 0 }, // for the report at the end of the list
     waiting: null, // what the run waits for, see loop()
-    done: false, // all leads are done; the run goes on for the inbox only
+    done: allDone, // all leads are done; the run goes on for the inbox only
     inboxOnly: false, // an inbox check outside the lead work is going on
     inboxRetryAt: 0, // no such check before this time (the last one could not read the panel)
   };
@@ -233,6 +249,7 @@ async function start() {
   ctl.start();
   keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(), 20_000); // keeps the MV3 worker alive while running
 
+  if (list.length > feed.length) log.info(`Skipping ${list.length - feed.length} finished leads`);
   log.info(`Started · profile=${profile.name} · analyzer=${settings.analyzer.mode} · driver=${backend.kind}`);
 
   loop()
@@ -289,6 +306,20 @@ function bumpStats(field) {
   return statsOp;
 }
 
+// The last result of every lead ever worked on (leadKey → outcome), so a new Start goes on where the last run ended.
+async function leadResults() {
+  await statsOp;
+  return (await chrome.storage.local.get('leadResults')).leadResults ?? {};
+}
+const finished = (outcome) => outcome === 'sent' || outcome === 'pending';
+function rememberLead(url, outcome) {
+  statsOp = statsOp.then(async () => {
+    const { leadResults = {} } = await chrome.storage.local.get('leadResults');
+    await chrome.storage.local.set({ leadResults: { ...leadResults, [leadKey(url)]: outcome } });
+  }).catch((e) => log.warn(`Lead result not saved: ${e.message}`));
+  return statsOp;
+}
+
 async function sentToday() {
   await statsOp;
   const { dayStats } = await chrome.storage.local.get('dayStats');
@@ -298,6 +329,7 @@ async function sentToday() {
 // The result of the page that is done.
 async function countResult(outcome) {
   run.results[outcome]++;
+  await rememberLead(run.feed[run.feedIndex], outcome);
   await bumpStats(outcome);
   const limit = Number(run.settings.human.dailySends) || 0;
   state.today = { sent: await sentToday(), limit };
@@ -353,7 +385,7 @@ async function cleanup() {
     r.telegram.stopPolling();
     await r.backend.dispose();
   }
-  publish();
+  await refreshInfo();
 }
 
 function onDebuggerDetached(reason) {
@@ -367,15 +399,33 @@ function onDebuggerDetached(reason) {
 // One URL per line; blank lines and #comments are skipped, a missing scheme means https.
 const feedLines = (text) => String(text || '').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
 
+function toUrl(line) {
+  try {
+    const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(line) ? line : `https://${line}`);
+    return /^https?:$/.test(u.protocol) ? u : null;
+  } catch {
+    return null;
+  }
+}
+
+// One key per page, however its link is written: www, a final slash, and on LinkedIn also capitals and
+// ?parameters make no difference.
+function leadKey(line) {
+  const u = toUrl(line);
+  if (!u) return line;
+  const page = u.host.replace(/^www\./, '') + u.pathname.replace(/\/+$/, '');
+  return /(^|\.)linkedin\.com$/.test(u.hostname) ? page.toLowerCase() : page + u.search;
+}
+
+// The lead pages in order, each one once.
 function parseFeed(text) {
-  return feedLines(text).map((l) => {
-    let u = null;
-    try {
-      u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(l) ? l : `https://${l}`);
-    } catch {}
-    if (!u || !/^https?:$/.test(u.protocol)) throw new Error(`This line in Settings → Leads & job is not a web address: ${l}`);
-    return u.href;
-  });
+  const urls = new Map();
+  for (const l of feedLines(text)) {
+    const u = toUrl(l);
+    if (!u) throw new Error(`This line in Settings → Leads & job is not a web address: ${l}`);
+    if (!urls.has(leadKey(l))) urls.set(leadKey(l), u.href);
+  }
+  return [...urls.values()];
 }
 
 // Open a URL in the linked tab and wait until it has loaded (or give up after 45 s).
