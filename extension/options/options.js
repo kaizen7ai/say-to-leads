@@ -16,7 +16,7 @@ const inboxOn = (v) => Number(v('monitor.inboxEveryMin')) > 0;
 //    adv             – goes under "Advanced"
 const SECTIONS = [
   { id: 'leads', group: 'Setup', title: 'Leads & job', intro: 'Who to contact, and what to do on each page.', fields: [
-    ['task.feed', 'LinkedIn profile links, one per line', 'textarea', { wide: true, rows: 10, help: 'Opened one at a time, from the top. Lines starting with # are skipped. Changes to the list apply at the next Start. A lead is removed from the list once its request is sent. Already pending ones are skipped, and failed ones are tried again after the new ones.' }],
+    ['task.feed', 'LinkedIn profile links, one per line', 'textarea', { wide: true, rows: 10, help: 'Opened one at a time, from the top. Lines starting with # are skipped. Changes to the list apply at the next Start. A lead is removed from the list once its request is sent or was already pending. Failed ones stay and are tried again after the new ones.' }],
     ['task.job', 'Job: what to do on each page', 'textarea', { adv: true, wide: true, rows: 14, help: 'Instructions the AI follows on every page. To restore the default LinkedIn job, clear the box and save.' }],
     ['task.forceAnalyzeEverySec', 'Look again at least every', 'number', { adv: true, min: 10, unit: 'seconds', help: 'Asks the AI even if the screen looks unchanged.' }],
     ['task.changeThreshold', 'Screen change threshold', 'number', { adv: true, max: 255, unit: '0–255', help: 'Lower is more sensitive and makes more AI calls.' }],
@@ -564,7 +564,7 @@ document.getElementById('reset').onclick = async () => {
   renderKey();
 };
 
-// A run removes each lead it has sent a request to. Take the same lines out of this form (other edits stay), so
+// A run removes each lead it has finished. Take the same lines out of this form (other edits stay), so
 // saving here does not bring them back.
 chrome.storage.onChanged.addListener((ch, area) => {
   const lines = (v) => String(v?.task?.feed || '').split('\n').map((l) => l.trim()).filter(Boolean);

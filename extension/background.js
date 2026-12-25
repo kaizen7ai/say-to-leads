@@ -194,7 +194,7 @@ async function start() {
   const list = parseFeed(settings.task.feed);
   // Finished leads are skipped; failed ones get another try after the new ones.
   const results = await leadResults();
-  // An empty list is fine once leads were sent (they leave it): then only the inbox is left to check.
+  // An empty list is fine once leads were finished (they leave it): then only the inbox is left to check.
   const worked = Object.keys(results).length > 0;
   if (!list.length && settings.analyzer.mode !== 'none' && !(worked && monitorsAfterWork(settings))) {
     throw new Error('Add at least one lead in Settings → Leads & job first.');
@@ -324,7 +324,7 @@ function rememberLead(url, outcome) {
   return statsOp;
 }
 
-// A lead whose request went out leaves the list in Settings; every other line stays as it is. Its result is
+// A finished lead (request sent, or already pending) leaves the list in Settings; every other line stays as it is. Its result is
 // still remembered, so it is skipped if it is ever added again.
 async function removeLead(url) {
   const { settings } = await chrome.storage.local.get('settings');
@@ -344,7 +344,7 @@ async function sentToday() {
 async function countResult(outcome) {
   run.results[outcome]++;
   await rememberLead(run.feed[run.feedIndex], outcome);
-  if (outcome === 'sent') await removeLead(run.feed[run.feedIndex]).catch((e) => log.warn(`Lead not removed from the list: ${e.message}`));
+  if (finished(outcome)) await removeLead(run.feed[run.feedIndex]).catch((e) => log.warn(`Lead not removed from the list: ${e.message}`));
   await bumpStats(outcome);
   const limit = Number(run.settings.human.dailySends) || 0;
   state.today = { sent: await sentToday(), limit };

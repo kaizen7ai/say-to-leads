@@ -2,6 +2,11 @@
 
 The version is the one in `extension/manifest.json`. Each release is tagged `v<version>` on `master`.
 
+## 0.10.0 – 2026-12-25
+
+### Changed
+- Leads whose request was already pending are removed from the list too, like sent ones. Only failed leads stay.
+
 ## 0.9.0 – 2026-12-25
 
 ### Changed
