@@ -2,6 +2,10 @@
 
 The version is the one in `extension/manifest.json`. Each release is tagged `v<version>` on `master`.
 
+## 1.0.0 – 2026-12-25
+
+First full release. It works the same as 0.11.0; saved settings are kept.
+
 ## 0.11.0 – 2026-12-25
 
 ### Added
