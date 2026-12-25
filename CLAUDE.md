@@ -14,7 +14,7 @@ development. Later the analyzer is switched to the Claude API (`analyzer.mode = 
    This is exactly what the Claude API gets in API mode; debug mode differs only in who answers.
 3. Look at the screenshot with the Read tool (`bridge/data/inbox/<id>.jpg`).
 4. Decide like the API would: from the SYSTEM text (the Settings Job wins over `jobs/*.md` and chat memory),
-   the per-turn text and the screenshot. Saved Settings reach a running run at its next cycle, so a changed
+   the per-turn text and the screenshot. Saved Settings (all of them, the lead list too) reach a running run at its next cycle, so a changed
    SYSTEM block or SEND MODE / messages apply from that request on. Then answer:
    `python3 bridge/cli.py respond <id> '<json>'` (or `respond latest -` with JSON on stdin).
 5. Repeat. Only the newest request is live; older ones are auto-archived as superseded.
@@ -29,7 +29,8 @@ sends screenshots and, while idle, makes small humanized mouse drifts / scroll-a
 when the job on a page is done, answer `next` again for the following URL (history is reset per
 page). After the last URL, `next` ends the run (or leaves it on for the inbox, see Inbox monitor) and a Telegram table goes out (`sendRunReport`: sent, already pending,
 failed). Each lead's last outcome is kept in `leadResults` (by `leadKey`):
-`sent` and `pending` also remove the lead from `task.feed` (`removeLead`); a new Start skips `sent` and `pending` and puts `error` last; the popup's Start over clears it. The prompt's `FEED:` line shows `not opened yet` or
+`sent` and `pending` also remove the lead from `task.feed` (`removeLead`); failed leads
+stay in the list and go last at the next Start. A saved list change reaches a running run (`updateLeads`), like all Settings. The prompt's `FEED:` line shows `not opened yet` or
 `page i of n – <url>`.
 
 Settings → First messages holds saved openers (`messages.first`); they appear in the prompt under

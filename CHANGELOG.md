@@ -2,6 +2,16 @@
 
 The version is the one in `extension/manifest.json`. Each release is tagged `v<version>` on `master`.
 
+## 0.11.0 – 2026-12-25
+
+### Added
+- Every setting can be changed during a run and applies once saved: also the lead list, the input driver, the performance
+  profile and a break that is going on. Leads added after the last one was done are worked on without a new Start.
+- Settings refuses a lead line that is not a web address.
+
+### Removed
+- "Start over". Finished leads leave the list, so whatever is in it is still to do; a person added again is visited again.
+
 ## 0.10.0 – 2026-12-25
 
 ### Changed

@@ -1,22 +1,28 @@
 import { baseSettings, loadSettings, saveSettings } from '../lib/settings.js';
 import { loadEnv } from '../lib/env.js';
 import { checkKey, keyStatus, PROVIDERS } from '../lib/apikey.js';
+import { parseFeed } from '../lib/leads.js';
 import { detectHardware, resolveProfile } from '../lib/profiles.js';
 import { HAS_DEBUGGER, ALL_SITES, hasSiteAccess } from '../lib/platform.js';
 
 const API = ['anthropic', 'gemini'];
+const badLead = (text) => {
+  const { bad } = parseFeed(text);
+  return bad.length ? `Not a web address: ${bad[0]}` : '';
+};
 const inboxOn = (v) => Number(v('monitor.inboxEveryMin')) > 0;
 
 // One section per sidebar entry. Fields: [path, label, type, extra].
 //  type: text | number | range | textarea | check | select | password | time | list | apikey | test
 //  extra: help, wide, options, rows, unit
 //    min / max / int – limits of a number (min is 0 unless given)
+//    check(value)    – returns what is wrong with the text, or ''
 //    to              – range: the path of its upper value (the field's own path is the lower one)
 //    when(v)         – shown only while true; v(path) reads the form
 //    adv             – goes under "Advanced"
 const SECTIONS = [
   { id: 'leads', group: 'Setup', title: 'Leads & job', intro: 'Who to contact, and what to do on each page.', fields: [
-    ['task.feed', 'LinkedIn profile links, one per line', 'textarea', { wide: true, rows: 10, help: 'Opened one at a time, from the top. Lines starting with # are skipped. Changes to the list apply at the next Start. A lead is removed from the list once its request is sent or was already pending. Failed ones stay and are tried again after the new ones.' }],
+    ['task.feed', 'LinkedIn profile links, one per line', 'textarea', { wide: true, rows: 10, check: badLead, help: 'Opened one at a time, from the top. Lines starting with # are skipped. You can add or remove leads during a run. A lead is removed from the list once its request is sent or was already pending. Failed ones stay and are tried again at the next Start.' }],
     ['task.job', 'Job: what to do on each page', 'textarea', { adv: true, wide: true, rows: 14, help: 'Instructions the AI follows on every page. To restore the default LinkedIn job, clear the box and save.' }],
     ['task.forceAnalyzeEverySec', 'Look again at least every', 'number', { adv: true, min: 10, unit: 'seconds', help: 'Asks the AI even if the screen looks unchanged.' }],
     ['task.changeThreshold', 'Screen change threshold', 'number', { adv: true, max: 255, unit: '0–255', help: 'Lower is more sensitive and makes more AI calls.' }],
@@ -82,7 +88,7 @@ const SECTIONS = [
       adv: true,
       wide: true,
       options: [['debugger', 'Debugger: most reliable, shows a browser banner'], ['dom', 'DOM events: no banner, less compatible']],
-      help: HAS_DEBUGGER ? 'A change applies at the next Start.' : 'This browser (Firefox) has no debugger API, so DOM events are always used.',
+      help: HAS_DEBUGGER ? '' : 'This browser (Firefox) has no debugger API, so DOM events are always used.',
     }],
     ['performance.profile', 'Performance profile', 'select', { adv: true, wide: true, options: [['auto', 'Detect automatically'], ['low', 'Low-end PC'], ['high', 'High-end PC']], help: '…' }],
     ['input.showCursor', 'Show a dot where the extension\'s mouse is', 'check', { adv: true }],
@@ -277,6 +283,7 @@ function applyWhen() {
 }
 
 function inputProblem(el, extra) {
+  if (extra.check) return extra.check(el.value);
   if (el.dataset.kind === 'time') return el.value ? '' : 'Enter a time.';
   if (el.dataset.kind !== 'number') return '';
   if (el.value === '') return 'Enter a number.';
@@ -521,7 +528,7 @@ markSaved();
 wireKey();
 renderKey();
 const hw = detectHardware();
-document.getElementById('performance.profile').closest('.field').querySelector('.help').textContent = `This PC: ${hw.cores} threads, ${hw.memoryGb != null ? `about ${hw.memoryGb} GB RAM` : 'RAM unknown'}. Automatic detection picks the “${resolveProfile('auto').name}” profile. A change applies at the next Start.`;
+document.getElementById('performance.profile').closest('.field').querySelector('.help').textContent = `This PC: ${hw.cores} threads, ${hw.memoryGb != null ? `about ${hw.memoryGb} GB RAM` : 'RAM unknown'}. Automatic detection picks the “${resolveProfile('auto').name}” profile.`;
 
 // Site access (Firefox MV3 may not grant host permissions at install). The request must be the first
 // thing the click does – Firefox refuses permissions.request after an await.

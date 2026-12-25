@@ -11,6 +11,7 @@ import { analyze, bridgeHealth, buildUserText, estimateCost, mirrorTurn, API_MOD
 import { OUTCOMES } from './lib/schema.js';
 import { Telegram } from './lib/telegram.js';
 import { CdpBackend, DomBackend, HumanInput } from './lib/input.js';
+import { feedLines, leadKey, parseFeed } from './lib/leads.js';
 import { easternTime, sendDay } from './lib/eastern.js';
 import { HAS_DEBUGGER, IS_FIREFOX, hasSiteAccess } from './lib/platform.js';
 import { humanBetween, pointInBox, jitterPoint, chance, rnd, clamp, readingDelayMs } from './lib/human.js';
@@ -30,7 +31,6 @@ const state = {
   error: null,
   inRun: false, // a run is going – restored after a worker restart to report it lost
   leads: 0, // URLs in Settings → Leads & job
-  done: 0, // how many of them are finished (sent or already pending), in any run
   left: 0, // leads this run still has to do, with the one it is on
   today: { sent: 0, limit: 0 }, // connections sent since 6 AM Eastern and the daily limit (0 = none)
   wait: null, // why a run is waiting: 'daily' | 'hourly' | 'done' (list done, inbox still checked)
@@ -66,13 +66,10 @@ const ready = (async () => {
   await refreshInfo();
 })().catch((e) => log.warn(`Restore failed: ${e.message}`));
 
-// What the popup shows besides the run: how many leads are entered and done, and today's count.
+// What the popup shows besides the run: how many leads are in the list, and today's count.
 async function refreshInfo() {
   const s = await loadSettings();
-  const keys = [...new Set(feedLines(s.task.feed).map(leadKey))];
-  const results = await leadResults();
-  state.leads = keys.length;
-  state.done = keys.filter((k) => finished(results[k])).length;
+  state.leads = new Set(feedLines(s.task.feed).map(leadKey)).size;
   state.today = { sent: await sentToday(), limit: Number(s.human.dailySends) || 0 };
   publish();
 }
@@ -125,18 +122,12 @@ async function handle(msg) {
       log.info('Paused');
       return {};
     case 'resume':
-      // Settings changed while paused (analyzer mode, model, job, messages…) apply from here on.
-      // The input driver and the hardware profile stay as they were at Start.
+      // Settings changed while paused (analyzer mode, model, job, messages…) apply from here on;
+      // what cannot change in the middle of an action follows in the loop.
       if (!run) return {};
-      await reloadRunSettings();
+      await reloadRunSettings(false);
       ctl.resume();
       log.info('Resumed');
-      return {};
-    case 'startOver':
-      if (ctl.active) throw new Error('Stop the run before starting over.');
-      await chrome.storage.local.remove('leadResults');
-      log.info('Finished leads forgotten – the next Start begins at the top of the list');
-      await refreshInfo();
       return {};
     case 'clearLogs':
       clearLogs();
@@ -191,28 +182,22 @@ async function start() {
   if (settings.analyzer.mode === 'gemini' && !String(settings.analyzer.geminiKey || '').trim()) {
     throw new Error('Gemini API mode needs a Gemini API key: enter it in Settings → Analyzer and press Save key (or switch the AI to Debug).');
   }
-  const list = parseFeed(settings.task.feed);
-  // Finished leads are skipped; failed ones get another try after the new ones.
-  const results = await leadResults();
+  const { urls: list, bad } = parseFeed(settings.task.feed);
+  if (bad.length) throw new Error(`This line in Settings → Leads & job is not a web address: ${bad[0]}`);
   // An empty list is fine once leads were finished (they leave it): then only the inbox is left to check.
-  const worked = Object.keys(results).length > 0;
+  const worked = Object.keys(await leadResults()).length > 0;
   if (!list.length && settings.analyzer.mode !== 'none' && !(worked && monitorsAfterWork(settings))) {
     throw new Error('Add at least one lead in Settings → Leads & job first.');
   }
-  const result = (url) => results[leadKey(url)];
-  const feed = [...list.filter((u) => !result(u)), ...list.filter((u) => result(u) && !finished(result(u)))];
-  const allDone = !feed.length && settings.analyzer.mode !== 'none';
-  if (allDone && !monitorsAfterWork(settings)) throw new Error('All leads in your list are done. Add new ones in Settings → Leads & job, or press Start over.');
+  const feed = await failedLast(list);
   if (/^(chrome|edge|about|chrome-extension|moz-extension|view-source|resource|devtools):/.test(tab.url || '')) throw new Error('Browser internal pages cannot be automated.');
 
   setVerbose(settings.debug.verbose);
   const profile = resolveProfile(settings.performance.profile);
-  // Firefox has no debugger API: the DOM driver (synthetic events) is the only one there.
-  const useDom = settings.input.driver === 'dom' || !HAS_DEBUGGER;
   if (settings.input.driver !== 'dom' && !HAS_DEBUGGER) {
     log.info(`No debugger API in this browser${IS_FIREFOX ? ' (Firefox)' : ''} – using the DOM input driver`);
   }
-  const backend = useDom ? new DomBackend(tab.id) : new CdpBackend(tab.id, onDebuggerDetached);
+  const backend = makeBackend(settings, tab.id);
   await backend.init(); // fails if DevTools is open on that tab
 
   const telegram = new Telegram(settings.telegram);
@@ -223,6 +208,8 @@ async function start() {
     telegram,
     input: new HumanInput(backend, { profile, human: settings.human, ctl, tabId: tab.id, showCursor: settings.input.showCursor }),
     feed,
+    feedText: settings.task.feed, // the list as it was last read, see updateLeads()
+    tried: new Set(), // leads this run has opened (failed ones stay in the list, but wait for the next run)
     feedIndex: -1, // nothing opened yet; the first "next" opens feed[0]
     leadsDone: 0,
     nextPage: false, // set by the "next" action, handled at the end of the cycle
@@ -234,7 +221,7 @@ async function start() {
     actionTimes: [],
     results: { sent: 0, pending: 0, error: 0 }, // for the report at the end of the list
     waiting: null, // what the run waits for, see loop()
-    done: allDone, // all leads are done; the run goes on for the inbox only
+    done: !feed.length && settings.analyzer.mode !== 'none', // all leads are done; the run goes on for the inbox only
     inboxOnly: false, // an inbox check outside the lead work is going on
     inboxRetryAt: 0, // no such check before this time (the last one could not read the panel)
   };
@@ -253,7 +240,6 @@ async function start() {
   ctl.start();
   keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(), 20_000); // keeps the MV3 worker alive while running
 
-  if (list.length > feed.length) log.info(`Skipping ${list.length - feed.length} finished leads`);
   log.info(`Started · profile=${profile.name} · analyzer=${settings.analyzer.mode} · driver=${backend.kind}`);
 
   loop()
@@ -263,6 +249,10 @@ async function start() {
     })
     .finally(cleanup);
 }
+
+// Firefox has no debugger API: the DOM driver (synthetic events) is the only one there.
+const makeBackend = (settings, tabId) =>
+  settings.input.driver === 'dom' || !HAS_DEBUGGER ? new DomBackend(tabId) : new CdpBackend(tabId, onDebuggerDetached);
 
 async function stop(reason) {
   if (!ctl.active) return;
@@ -310,7 +300,7 @@ function bumpStats(field) {
   return statsOp;
 }
 
-// The last result of every lead ever worked on (leadKey → outcome), so a new Start goes on where the last run ended.
+// The last result of every lead ever worked on (leadKey → outcome).
 async function leadResults() {
   await statsOp;
   return (await chrome.storage.local.get('leadResults')).leadResults ?? {};
@@ -324,8 +314,14 @@ function rememberLead(url, outcome) {
   return statsOp;
 }
 
-// A finished lead (request sent, or already pending) leaves the list in Settings; every other line stays as it is. Its result is
-// still remembered, so it is skipped if it is ever added again.
+// New leads first, then the ones that failed before.
+async function failedLast(urls) {
+  const results = await leadResults();
+  const failed = (u) => results[leadKey(u)] === 'error';
+  return [...urls.filter((u) => !failed(u)), ...urls.filter(failed)];
+}
+
+// A finished lead (request sent, or already pending) leaves the list in Settings; every other line stays as it is.
 async function removeLead(url) {
   const { settings } = await chrome.storage.local.get('settings');
   if (!settings?.task?.feed) return;
@@ -344,7 +340,7 @@ async function sentToday() {
 async function countResult(outcome) {
   run.results[outcome]++;
   await rememberLead(run.feed[run.feedIndex], outcome);
-  if (finished(outcome)) await removeLead(run.feed[run.feedIndex]).catch((e) => log.warn(`Lead not removed from the list: ${e.message}`));
+  if (finished(outcome)) await removeLead(run.feed[run.feedIndex]).then(() => run.tried.delete(leadKey(run.feed[run.feedIndex])), (e) => log.warn(`Lead not removed from the list: ${e.message}`));
   await bumpStats(outcome);
   const limit = Number(run.settings.human.dailySends) || 0;
   state.today = { sent: await sentToday(), limit };
@@ -411,38 +407,6 @@ function onDebuggerDetached(reason) {
 
 // ---------- feed ----------
 
-// One URL per line; blank lines and #comments are skipped, a missing scheme means https.
-const feedLines = (text) => String(text || '').split('\n').map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
-
-function toUrl(line) {
-  try {
-    const u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(line) ? line : `https://${line}`);
-    return /^https?:$/.test(u.protocol) ? u : null;
-  } catch {
-    return null;
-  }
-}
-
-// One key per page, however its link is written: www, a final slash, and on LinkedIn also capitals and
-// ?parameters make no difference.
-function leadKey(line) {
-  const u = toUrl(line);
-  if (!u) return line;
-  const page = u.host.replace(/^www\./, '') + u.pathname.replace(/\/+$/, '');
-  return /(^|\.)linkedin\.com$/.test(u.hostname) ? page.toLowerCase() : page + u.search;
-}
-
-// The lead pages in order, each one once.
-function parseFeed(text) {
-  const urls = new Map();
-  for (const l of feedLines(text)) {
-    const u = toUrl(l);
-    if (!u) throw new Error(`This line in Settings → Leads & job is not a web address: ${l}`);
-    if (!urls.has(leadKey(l))) urls.set(leadKey(l), u.href);
-  }
-  return [...urls.values()];
-}
-
 // Open a URL in the linked tab and wait until it has loaded (or give up after 45 s).
 async function navigate(tabId, url) {
   const loaded = new Promise((resolve) => {
@@ -463,14 +427,30 @@ async function navigate(tabId, url) {
 }
 
 // The break between leads (Settings → Human behaviour). Pausing freezes it; Stop ends it.
+// Settings saved meanwhile apply at once; a changed break length replaces the one going on.
 async function leadBreak() {
-  const h = run.settings.human;
-  const ms = humanBetween(h.leadBreakMinMin, h.leadBreakMaxMin) * 60_000;
-  state.breakUntil = Date.now() + ms;
-  log.info(`Break between leads: ~${(ms / 60_000).toFixed(1)} min`);
-  ctl.set('break');
+  const range = () => `${run.settings.human.leadBreakMinMin}-${run.settings.human.leadBreakMaxMin}`;
+  const pick = () => humanBetween(run.settings.human.leadBreakMinMin, run.settings.human.leadBreakMaxMin) * 60_000;
+  let ms = pick();
+  let pickedFrom = range();
+  let spent = 0;
+  const announce = () => {
+    state.breakUntil = Date.now() + Math.max(0, ms - spent);
+    log.info(`Break between leads: ~${(ms / 60_000).toFixed(1)} min`);
+    ctl.set('break');
+  };
+  announce();
   try {
-    await ctl.sleep(ms);
+    while (spent < ms) {
+      const step = Math.min(1000, ms - spent);
+      await ctl.sleep(step);
+      spent += step;
+      if (settingsChanged) await reloadRunSettings();
+      if (range() === pickedFrom) continue; // (Resume may have applied new settings already)
+      ms = pick();
+      pickedFrom = range();
+      announce();
+    }
   } finally {
     state.breakUntil = null;
   }
@@ -488,17 +468,19 @@ async function endUnlessMonitoring() {
 
 // Move the linked tab to feed entry i, or end the run after the last one.
 async function openFeedPage(i) {
-  const { feed } = run;
   run.leadsDone = i;
   state.left = leadsLeft();
+  if (settingsChanged) await reloadRunSettings();
+  if (i > 0 && i < run.feed.length) await leadBreak(); // a person takes a break before the next lead
+  const { feed } = run; // the list may have changed until now
   if (i >= feed.length) {
     log.info(`All leads are done (${feed.length})`);
     run.done = true;
     await sendRunReport();
     return endUnlessMonitoring();
   }
-  if (i > 0) await leadBreak(); // a person takes a break before the next lead
   run.feedIndex = i;
+  run.tried.add(leadKey(feed[i]));
   const total = feed.length;
   state.feed = { index: i, total, url: feed[i] };
   log.info(`Feed ${i + 1}/${total}: ${feed[i]}`);
@@ -518,12 +500,56 @@ chrome.storage.onChanged.addListener((ch, area) => {
 
 // Saved Settings reach a running run at its next cycle (and on Resume), in every
 // analyzer mode: job, messages, send mode, analyzer mode and model, human timing, Telegram…
-// Only the lead list, the input driver and the hardware profile stay as they were at Start.
+// The lead list, the input driver and the hardware profile change only between two steps (atRest).
 let settingsChanged = false;
-async function reloadRunSettings() {
-  settingsChanged = false;
-  const old = run.settings;
+async function reloadRunSettings(atRest = true) {
+  settingsChanged = !atRest;
   const s = await loadSettings();
+  applySettings(s);
+  if (!atRest) return;
+  const profile = resolveProfile(s.performance.profile);
+  if (profile.name !== run.profile.name) {
+    run.profile = run.input.profile = profile;
+    state.profile = profile.name;
+    run.lastThumb = null; // thumbnails of two profiles differ in size
+    log.info(`Performance profile: ${profile.name}`);
+  }
+  await switchDriver(s);
+  if (s.task.feed !== run.feedText) await updateLeads(s.task.feed);
+}
+
+async function switchDriver(s) {
+  const next = makeBackend(s, state.tabId);
+  if (next.kind === run.backend.kind) return;
+  await run.backend.dispose();
+  await next.init(); // fails if DevTools is open on that tab
+  run.backend = run.input.backend = next;
+  state.driver = next.kind;
+  log.info(`Input driver: ${next.kind}`);
+}
+
+// The list was changed in Settings: the leads already opened stay, the rest is replaced. Leads added after the
+// last one was done start a new round, with a report of its own.
+async function updateLeads(text) {
+  run.feedText = text;
+  const { urls, bad } = parseFeed(text);
+  if (bad.length) log.warn(`Not a web address, skipped: ${bad.join(', ')}`);
+  const rest = await failedLast(urls.filter((u) => !run.tried.has(leadKey(u))));
+  const before = leadsLeft();
+  if (run.done && rest.length) {
+    Object.assign(run, { done: false, feed: [], feedIndex: -1, leadsDone: 0, results: { sent: 0, pending: 0, error: 0 } });
+    Object.assign(run, { history: [], lastActions: [], lastThumb: null, lastAnalysisAt: 0 });
+  }
+  run.feed = [...run.feed.slice(0, run.feedIndex + 1), ...rest];
+  state.left = leadsLeft();
+  const total = run.feed.length;
+  state.feed = total ? { index: run.feedIndex, total, url: run.feed[Math.max(run.feedIndex, 0)] } : null;
+  if (state.left !== before) log.info(`Lead list changed: ${state.left} left`);
+  publish();
+}
+
+function applySettings(s) {
+  const old = run.settings;
   if (JSON.stringify(s) === JSON.stringify(old)) return;
   run.settings = s;
   run.input.human = s.human;
@@ -535,10 +561,8 @@ async function reloadRunSettings() {
   }
   const changed = Object.keys(s).filter((k) => JSON.stringify(s[k]) !== JSON.stringify(old[k]));
   log.info(`Settings applied to the run: ${changed.join(', ')}`);
+  state.analyzer = s.analyzer.mode;
   if (s.analyzer.mode !== old.analyzer.mode) log.info(`Analyzer mode: ${old.analyzer.mode} → ${s.analyzer.mode}`);
-  if (s.input.driver !== old.input.driver || s.performance.profile !== old.performance.profile) {
-    log.warn('Input driver / performance profile changes need Stop → Start');
-  }
   if (run.pick != null && run.pick >= s.messages.first.length) run.pick = pickMessage(s); // the picked message was removed
 }
 
@@ -566,6 +590,11 @@ function overActionBudget() {
 
 // ---------- main loop ----------
 
+// Sleeps, but not past a change in Settings.
+async function restUntil(ms) {
+  for (let left = ms; left > 0 && !settingsChanged; left -= 1000) await ctl.sleep(Math.min(1000, left));
+}
+
 // An error in a step stops the run with an alarm.
 async function guarded(step) {
   try {
@@ -580,12 +609,13 @@ async function guarded(step) {
 async function loop() {
   while (true) {
     await ctl.checkpoint();
-    if (settingsChanged) await reloadRunSettings();
+    if (settingsChanged) await guarded(reloadRunSettings);
     const { settings, profile } = run;
     const h = settings.human;
 
     // Why the run must wait now, if it must. It goes on by itself, with the latest Settings.
-    const limitReached = !!state.today.limit && (await sentToday()) >= state.today.limit;
+    const limit = Number(h.dailySends) || 0;
+    const limitReached = !!limit && (await sentToday()) >= limit;
     const wait = run.done ? 'done' : limitReached ? 'daily' : overActionBudget() ? 'hourly' : null;
     if (wait) {
       if (run.waiting !== wait) log.info({ done: 'The leads are done – still checking the inbox', daily: "Today's connections are sent – waiting for 6 AM Eastern", hourly: 'Hourly action limit reached – waiting' }[wait]);
@@ -593,13 +623,13 @@ async function loop() {
       if (run.done) await endUnlessMonitoring(); // switched off in Settings meanwhile
       if ((run.done || limitReached) && monitorsAfterWork(settings)) await guarded(checkInboxOnly);
       ctl.set('break');
-      await ctl.sleep(30_000);
+      await restUntil(30_000);
       continue;
     }
     if (run.waiting) {
       run.waiting = state.wait = null;
       await refreshInfo(); // a new day starts the count over
-      await reloadRunSettings();
+      await guarded(reloadRunSettings);
       continue;
     }
 
@@ -608,7 +638,7 @@ async function loop() {
     ctl.set('running');
     publish();
     const base = delay ?? humanBetween(h.loopMinSec, h.loopMaxSec) * 1000;
-    await ctl.sleep(Math.max(profile.minLoopSec * 1000, base * rnd(0.85, 1.2)));
+    await restUntil(Math.max(profile.minLoopSec * 1000, base * rnd(0.85, 1.2)));
   }
 }
 
